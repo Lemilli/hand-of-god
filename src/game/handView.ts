@@ -20,6 +20,8 @@ export class HandView {
   photoScene = new THREE.Scene();
   overlay = new THREE.Scene();
   look: HandLook = 'photo';
+  /** In a very dark room the real picture is mostly noise, so the clay hand takes over. */
+  tooDark = false;
   /** World point where the fingers meet. */
   grip = new THREE.Vector3();
   private model = new HandModel();
@@ -33,6 +35,8 @@ export class HandView {
   private pts: Pt[] | null = null;
   private pose = { fist: 0, pinch: 0 };
   private size = 0;
+  /** Slides the picture so that closed fingertips sit exactly on the held creature. */
+  private slide = { x: 0, y: 0 };
   private fade = 0;
   private slamAge = 9;
   private slamAt = new THREE.Vector3();
@@ -89,7 +93,11 @@ export class HandView {
       this.size = this.size ? this.size + (m.size - this.size) * Math.min(1, dt * 8) : m.size;
       const kx = ((mirror ? -1 : 1) * f.aspect) / this.size, ky = -1 / this.size;
       const raw = f.lm.map((p) => ({ x: (p.x - o.x) * kx, y: (p.y - o.y) * ky, z: (-p.z * f.aspect) / this.size }));
-      if (crop) this.photo.update(raw, [(crop.x - o.x) * kx, (crop.y - o.y) * ky, crop.w * kx, crop.h / this.size]);
+      const pinching = s.gesture === 'pinch', ease = Math.min(1, dt * 14);
+      this.slide.x += ((pinching ? -(raw[4].x + raw[8].x) / 2 : 0) - this.slide.x) * ease;
+      this.slide.y += ((pinching ? -(raw[4].y + raw[8].y) / 2 : 0) - this.slide.y) * ease;
+      for (const p of raw) { p.x += this.slide.x; p.y += this.slide.y; }
+      if (crop) this.photo.update(raw, [(crop.x - o.x) * kx + this.slide.x, (crop.y - o.y) * ky + this.slide.y, crop.w * kx, crop.h / this.size]);
       const tip = (raw[4].z + raw[8].z) / 2;
       const k = 1 - Math.exp(-dt * 32);
       if (!this.pts) this.pts = raw.map((p) => ({ ...p, z: p.z - tip }));
@@ -110,7 +118,7 @@ export class HandView {
 
     const pts = this.pts!;
     this.model.update(pts);
-    const usePhoto = this.look === 'photo' && this.hasPhoto && !!s.frame && !!crop;
+    const usePhoto = this.look === 'photo' && !this.tooDark && this.hasPhoto && !!s.frame && !!crop;
     this.model.group.visible = !usePhoto;
     this.photo.mesh.visible = usePhoto;
     this.photo.setLook(this.tint, slamming ? 0.15 : 0);

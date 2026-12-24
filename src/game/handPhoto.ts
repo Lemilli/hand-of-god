@@ -65,10 +65,12 @@ export class HandPhoto {
           if (uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1. || t.a < .5) a = 0.;
           // Lift the camera picture a little, it is usually dull next to a cartoon world.
           vec3 col = mix(vec3(dot(t.rgb, vec3(.3, .59, .11))), t.rgb, 1.15) * tint * (1. + glow);
-          col = col * (.55 / max(.2, mix(.55, skin * 2.2, .6)));
-          float rim = (1. - smoothstep(.0, .035, abs(d - .045))) * (1. - a);
+          // Pull very dark or very bright skin part of the way to a normal exposure.
+          col *= mix(1., clamp(.4 / max(skin, .02), .8, 2.2), .6);
+          // White sticker border, touching the hand wherever the refined edge ends.
+          float rim = (1. - smoothstep(.045, .065, d)) * (1. - a);
           rim *= 1. - smoothstep(-.1, .2, dot(p - pts[0], down));
-          gl_FragColor = vec4(mix(col, vec3(1., .97, .88), rim), max(a, rim * .85));
+          gl_FragColor = vec4(mix(col, vec3(1., .97, .88), rim), max(a, rim));
           #include <colorspace_fragment>
         }`,
     });

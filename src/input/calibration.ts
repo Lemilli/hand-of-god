@@ -44,6 +44,6 @@ export function personalThresholds(openGap: number, closedGap: number, fistPeak:
   const span = Math.max(0.25, openGap - closedGap);
   const pinchStart = clamp(closedGap + span * 0.22, 0.28, 0.46);
   const pinchEnd = clamp(closedGap + span * 0.45, pinchStart + 0.14, 0.72);
-  const fistStart = clamp(fistPeak * 0.8, 0.55, 0.78);
+  const fistStart = clamp(fistPeak * 0.75, 0.55, d.fistStart);
   return { pinchStart, pinchEnd, fistStart, fistEnd: Math.min(d.fistEnd, fistStart - 0.18) };
 }

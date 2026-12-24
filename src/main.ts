@@ -42,6 +42,7 @@ tracker.onResult = (r, t) => {
   lastResult = r;
   engine.mirror = camera.facing === 'user';
   engine.ingest(r.frame, t);
+  game.hand.tooDark = r.light === 'dark';
   if (r.crop) { game.hand.setPhoto(r.crop); crop = r.cropRect; }
   if (r.frame && recording) recording.push(r.frame);
   drawBones(r.frame);
@@ -380,7 +381,8 @@ if (import.meta.env.DEV) {
     const { FakeCamera } = await import('./dev/fakeCamera.ts');
     const fake = new FakeCamera();
     camera.source = async () => fake.stream();
-    Object.assign(window, { fake });
+    const { FakePlayer } = await import('./dev/fakePlayer.ts');
+    Object.assign(window, { fake, hand: new FakePlayer(fake, () => engine.sample(performance.now())) });
   }
 }
 
