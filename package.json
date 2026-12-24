@@ -1,0 +1,30 @@
+{
+  "name": "hand-of-god",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Browser 3D god game controlled by your real hand through a webcam.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "phone": "vite --mode phone",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "check": "npm run typecheck && npm run test && vite build"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "@mediapipe/tasks-vision": "^1.5.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "qrcode-terminal": "^0.12.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
