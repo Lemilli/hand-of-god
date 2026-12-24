@@ -1,0 +1,71 @@
+# Ideas
+
+Nothing here is built yet. This is a parking lot for the 30+ minute version.
+
+## Similar games, and how ours differs
+
+A short search on 24 December 2026, store pages and articles only. None of these were played.
+
+| Game | What it does | How ours differs |
+| --- | --- | --- |
+| [God Mode](https://www.meta.com/experiences/god-mode/1372334239292772/) (Meta Quest) | Closest idea. Hands shape the land; a listing says wolves and raiders can be picked up and thrown into the ocean | Needs a VR headset. Ours opens from a link and needs a webcam or a mouse |
+| [Tiny Castles](https://developers.meta.com/horizon/blog/hand-tracking-in-tiny-castles/) (Meta Quest) | A god with tracked hands. The blog describes objects flying off when hands push into them | VR. We avoid that problem: a pinch either holds or does not, hands never push physics objects |
+| [How to God](https://www.uploadvr.com/how-to-god-early-access-review/) (Quest) | A long god game with villagers, faith and miracles | VR and slow-paced. Ours is short nights under pressure |
+| [Catch These Hands](https://store.steampowered.com/app/3953190/Catch_These_Hands) (Steam) | A webcam fighting game on MediaPipe | Same technology, but strikes only. Ours is about choosing what one hand does next |
+| [THE EYE PROTOCOL](https://sohampawar.itch.io/pyromancer) (itch.io jam) | Browser prototype with a fist push and a pinch grab | A jam prototype, no village to protect |
+| [Handborne](https://arques-studios.itch.io/handborne) (itch.io) | A platformer: two fingers walk | Another genre |
+
+We found no browser god game played with a webcam hand. That does not prove there is none.
+
+**Our angle:** one real hand, too many problems. The player's own hand is on screen, so every clip looks personal.
+
+## The 30-minute version
+
+- 10 nights of about 3 minutes. After each night, pick one of three upgrades.
+- Every third night has a boss that needs a combination: smash the shell, then throw what is left.
+- Morning is a calm minute without enemies: rebuild, place villagers, rest the arm.
+
+### Upgrades to pick from
+
+- Heavy fist: wider smash. Rubber villagers: they bounce back and hit imps on the way.
+- Sticky fingers: grab two at once. Long arm: thrown enemies knock down more.
+- Hot palm: a held enemy burns after two seconds and explodes when thrown.
+- Second tower, stronger rocks, a net on the shore, a bell that calls villagers home.
+
+### Gestures
+
+- **Open palm as a shield from meteors.** Left out on purpose until pinch and fist are proven on real cameras. The engine already reports an open palm.
+- Flick a finger to shoot one imp. Rub the palm to put out a fire. Wave to make wind for boats.
+- Only add a gesture if it is big, obvious and cannot be confused with a pinch or a fist.
+
+### Enemies and events
+
+- Shield imps: smash first, then throw. Balloon imps: grab them in the air. Thieves that carry a villager to the sea.
+- A boat you can lift and shake out. A whale that throws things back.
+- Swing a held enemy as a club.
+
+### Villager jobs
+
+- Now: guard on the tower, repair a house. Later: fisher (healing), smith (stronger rocks), priest (slows time).
+
+## Phone as a camera for the computer
+
+For people whose computer has no camera. Planned after the main idea is proven.
+
+- The computer shows a QR code. The phone opens a page and starts its camera.
+- **Send points, not video.** The phone recognises the hand and sends 21 points over a WebRTC data channel: about 1 to 3 KB per frame, less delay, and no video leaves the phone. `HandEngine.ingest()` already takes exactly this.
+- Needs a small signalling step to connect the two devices, and HTTPS on the phone.
+- Open question: guest and office Wi-Fi often block devices from seeing each other. A TURN server fixes that but costs money.
+- The hand on the computer would be the clay one, unless small hand cut-outs are sent too.
+
+## Recognition
+
+- Compare points recorded from real hands (debug panel, "Record points 10 s") and turn them into test fixtures.
+- "Screen lamp" for dark rooms: a white frame around the game that lights the hand.
+- Phones: ask for a longer exposure where the browser allows it.
+- Two hands, or two players on one island.
+
+## Look and sound
+
+- Better models, animation and music later. Free packs (for example CC0) only after source, licence and size are agreed.
+- Replays: save the last 8 seconds of a great throw as a vertical clip for TikTok.

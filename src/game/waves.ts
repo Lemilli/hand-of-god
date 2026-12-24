@@ -5,9 +5,9 @@ export interface Wave { from: number; to: number; count: number; runners: number
 
 /** Seconds from the start of the night. Gaps between waves let the arm rest. */
 export const WAVES: Wave[] = [
-  { from: 2, to: 32, count: 9, runners: 0, brutes: 0, group: 1 },
-  { from: 42, to: 82, count: 17, runners: 4, brutes: 1, group: 2 },
-  { from: 92, to: 134, count: 27, runners: 7, brutes: 3, group: 3 },
+  { from: 2, to: 32, count: 7, runners: 0, brutes: 0, group: 1 },
+  { from: 42, to: 82, count: 24, runners: 6, brutes: 2, group: 3 },
+  { from: 92, to: 134, count: 44, runners: 13, brutes: 5, group: 4 },
 ];
 /** The sun rises: every enemy still on the island runs away. */
 export const DAWN = 150;

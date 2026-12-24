@@ -455,8 +455,8 @@ export class Game {
     this.comboUntil = this.time + 1.4;
     this.tally.bestCombo = Math.max(this.tally.bestCombo, this.combo);
     this.tally.score += (POINTS[c.kind] + extra) * this.combo;
-    this.popup(text, c, 'good');
-    if (this.combo > 1) {
+    if (this.combo === 1) this.popup(text, c, 'good');
+    else {
       this.sound.combo(this.combo);
       this.popup(['DOUBLE!', 'TRIPLE!', 'QUADRUPLE!', 'GODLIKE!'][Math.min(3, this.combo - 2)], c, 'big', 1.1);
     }

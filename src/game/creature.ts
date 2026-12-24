@@ -10,9 +10,9 @@ export type State =
 export interface Stats { speed: number; scale: number; hp: number; weight: number; hit: number }
 export const STATS: Record<Kind, Stats> = {
   villager: { speed: 1.1, scale: 0.92, hp: 1, weight: 1, hit: 0 },
-  grunt: { speed: 1.05, scale: 1, hp: 1, weight: 1, hit: 5 },
-  runner: { speed: 2.1, scale: 0.78, hp: 1, weight: 0.85, hit: 3.5 },
-  brute: { speed: 0.72, scale: 1.65, hp: 2, weight: 1.7, hit: 12 },
+  grunt: { speed: 1.15, scale: 1, hp: 1, weight: 1, hit: 3.2 },
+  runner: { speed: 2.1, scale: 0.78, hp: 1, weight: 0.85, hit: 2.6 },
+  brute: { speed: 0.72, scale: 1.65, hp: 2, weight: 1.7, hit: 9 },
 };
 
 /** Height of the model before scaling. The held creature hangs by the top of its head. */

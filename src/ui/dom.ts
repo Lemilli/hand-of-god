@@ -14,6 +14,8 @@ export function banner(text: string) {
 export function popup(text: string, x: number, y: number, kind: string) {
   const box = $('popups'), el = document.createElement('b');
   if (box.childElementCount > 14) box.firstElementChild?.remove();
+  // A new combo replaces the previous one instead of piling up on it.
+  if (kind === 'big') box.querySelectorAll('.big').forEach((e) => e.remove());
   el.textContent = text;
   el.className = kind;
   el.style.left = `${Math.min(92, Math.max(8, x * 100))}%`;

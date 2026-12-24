@@ -299,9 +299,24 @@ function frame(now: number) {
   last = now;
   step(Math.min(0.05, dtMs / 1000), now);
   debug.frame(dtMs, performance.now() - now);
-  // Slow device: draw fewer pixels.
-  slowFrames = dtMs > 24 && dtMs < 200 && !paused ? slowFrames + 1 : Math.max(0, slowFrames - 0.5);
-  if (slowFrames > 60 && pixelRatio > 1) { pixelRatio = Math.max(1, pixelRatio * 0.8); slowFrames = 0; resize(); }
+  adaptQuality(dtMs);
+}
+
+/**
+ * Slow device: draw fewer pixels. If that did not help, the limit is elsewhere (for example a
+ * battery saver holding 30 fps), so give the pixels back and stop trying.
+ */
+let trial: { ratio: number; fps: number; frames: number } | null = null, adaptive = true;
+function adaptQuality(dtMs: number) {
+  if (!adaptive || paused || dtMs > 200) return;
+  if (trial) {
+    if (++trial.frames < 90) return;
+    if (debug.fps < trial.fps * 1.12) { adaptive = false; pixelRatio = trial.ratio; resize(); }
+    trial = null; slowFrames = 0;
+    return;
+  }
+  slowFrames = dtMs > 24 ? slowFrames + 1 : Math.max(0, slowFrames - 0.5);
+  if (slowFrames > 60 && pixelRatio > 1) { trial = { ratio: pixelRatio, fps: debug.fps, frames: 0 }; pixelRatio = Math.max(1, pixelRatio * 0.75); resize(); }
 }
 
 function step(dt: number, now: number) {
@@ -334,7 +349,7 @@ function step(dt: number, now: number) {
 
   if (playing) {
     const w = waveAt(game.clock), left = Math.ceil(DAWN - game.clock);
-    const label = left <= 15 ? `Dawn in ${Math.max(0, left)} s` : w.resting ? 'Rest your hand' : `Wave ${w.index + 1} of 3`;
+    const label = scene === 'over' ? (game.housesStanding ? 'Sunrise' : 'Night') : left <= 15 ? `Dawn in ${Math.max(0, left)} s` : w.resting ? 'Rest your hand' : `Wave ${w.index + 1} of 3`;
     const key = `${game.tally.score}|${label}|${game.world.houses.map((h) => +(h.hp > 0)).join('')}`;
     if (key !== hud) {
       hud = key;
@@ -358,7 +373,8 @@ function step(dt: number, now: number) {
 if (import.meta.env.DEV) {
   Object.assign(window, { god: { game, engine, tracker, pointer, camera, debug, step, startNight, startLesson, get lesson() { return lesson; }, get scene() { return scene; } } });
   const { MouseBot } = await import('./dev/mouseBot.ts');
-  Object.assign(window, { bot: new MouseBot(game, stage) });
+  const { simulateNight } = await import('./dev/sim.ts');
+  Object.assign(window, { bot: new MouseBot(game, stage), simulateNight });
   // ?fake replaces the webcam with a drawn hand, see src/dev/fakeCamera.ts
   if (new URLSearchParams(location.search).has('fake')) {
     const { FakeCamera } = await import('./dev/fakeCamera.ts');
