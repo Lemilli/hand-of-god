@@ -34,8 +34,8 @@ export class Debug {
       `hand        ${s.present ? `${s.frame?.handed ?? '-'}, handedness score ${f(s.frame?.score ?? 0, 2)}` : 'not visible'}`,
       `size        ${m ? f(m.size, 2) : '-'} of picture height${e.calibration ? `, calibrated ${f(e.calibration.size, 2)}` : ', not calibrated'}`,
       `light       ${last ? `${f(last.luma * 100)}% ${last.light}, brighten x${f(last.lift, 1)}` : '-'}`,
-      `pinch gap   ${m ? f(m.pinchGap, 2) : '-'}  ${bar(m?.pinchGap ?? 0, [th.pinchStart, th.pinchEnd])}`,
-      `fist        ${m ? f(m.fist, 2) : '-'}  ${bar(m?.fist ?? 0, [th.fistEnd, th.fistStart])}`,
+      `pinch gap   ${m ? f(m.pinchGap, 2) : '-'}  ${bar(m?.pinchGap ?? 0, [th.pinchStart])}`,
+      `hand closed ${m ? f(m.fist, 2) : '-'}  ${bar(m?.fist ?? 0, [th.fistStart])}`,
       `hand seen   ${q.frames ? f((q.framesWithHand / q.frames) * 100, 1) : '-'}% of ${q.frames} frames, skipped ${q.skipped}`,
       `hand lost   ${this.losses} times, item dropped by loss ${this.drops} times`,
     );

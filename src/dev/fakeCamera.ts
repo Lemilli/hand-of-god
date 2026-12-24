@@ -9,6 +9,7 @@ export interface FakePose {
   /** Sensor noise, 0..1. */
   noise: number;
   visible: boolean;
+  others?: number;
 }
 
 /**

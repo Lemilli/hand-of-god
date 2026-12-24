@@ -26,7 +26,7 @@ export function simulateNight(game: Game, seed: number, p: Player | null) {
         if (c) {
           Object.assign(s, at(c));
           if (Math.random() < p.miss) wait = p.pause * 0.7;
-          else if (crowd(c) > 1) { events.push({ type: 'fistStart', x: s.x, y: s.y, vx: 0, vy: 0 }); wait = p.pause; }
+          else if (crowd(c) > 1) { events.push({ type: 'punch', x: s.x, y: s.y, vx: 0, vy: 0 }); wait = p.pause; }
           else {
             events.push({ type: 'pinchStart', x: s.x, y: s.y, vx: 0, vy: 0 });
             s.gesture = 'pinch';

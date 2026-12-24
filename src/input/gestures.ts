@@ -4,26 +4,48 @@ import { OneEuro } from './oneEuro.ts';
 
 export type Gesture = 'none' | 'open' | 'relaxed' | 'pinch' | 'fist';
 
+/**
+ * pinch: two fingertips together hold one creature.
+ * fist: the whole hand closed, holds everyone in the circle. It may grow out of a pinch.
+ * punch: a closed hand swung down or pushed to the camera.
+ */
 export interface GestureEvent {
-  type: 'found' | 'lost' | 'pinchStart' | 'pinchEnd' | 'pinchCancel' | 'fistStart' | 'fistEnd';
+  type: 'found' | 'lost' | 'pinchStart' | 'pinchEnd' | 'pinchCancel' | 'fistStart' | 'fistEnd' | 'punch';
   /** Game screen position, 0..1, x right, y down. */
   x: number; y: number;
-  /** Screens per second. Set for pinchEnd: this is the throw. */
+  /** Screens per second. Set for pinchEnd and fistEnd: this is the throw. */
   vx: number; vy: number;
-  /** pinchEnd only: the hand disappeared instead of opening. */
+  /** pinchEnd and fistEnd: the hand disappeared instead of opening. */
   byLoss?: boolean;
+  /** punch only. */
+  way?: 'down' | 'camera';
 }
 
-/** Thresholds are separate for start and end, so a gesture does not flicker on the border. */
-export interface Thresholds { pinchStart: number; pinchEnd: number; fistStart: number; fistEnd: number }
+export interface Thresholds {
+  /** Fingertip gap that starts a pinch, in palm lengths. */
+  pinchStart: number;
+  /**
+   * A pinch ends when the fingertips part by this much from where they were while holding.
+   * It is relative, because "touching" reads differently for every hand and camera angle.
+   * 0.12 of a palm is about 1 cm.
+   */
+  release: number;
+  /** How closed the hand must be to grab everyone. */
+  fistStart: number;
+  /** The hand counts as open when it opens by this much from its tightest point. */
+  fistRelease: number;
+  /** Effort needed for a punch, 1 is normal, less is easier. */
+  punch: number;
+}
 
-export const DEFAULT_THRESHOLDS: Thresholds = { pinchStart: 0.36, pinchEnd: 0.56, fistStart: 0.7, fistEnd: 0.45 };
+export const DEFAULT_THRESHOLDS: Thresholds = { pinchStart: 0.36, release: 0.12, fistStart: 0.58, fistRelease: 0.28, punch: 1 };
+
+/** Punch speeds, in palm lengths per second (a palm is about 9 cm) and in growth of the hand. */
+const PUNCH = { down: 7, travel: 0.5, growth: 0.2, growthRate: 1.2, rearmMs: 260 };
 
 export const TIMING = {
   /** A borderline gesture must repeat for this long. A clear one starts at once. */
   confirmMs: 28,
-  /** Closing into a fist passes through a pinch: within this time the pinch becomes a fist. */
-  pinchToFistMs: 220,
   /** After a fist opens, ignore pinches for a moment. */
   afterFistMs: 140,
   /** How long the hand may vanish before it counts as lost. */
@@ -66,7 +88,11 @@ export function reachBox(cal: Calibration, aspect: number): Reach {
   return { x0, x1: x0 + w, y0, y1: y0 + h };
 }
 
-interface Sample { t: number; x: number; y: number }
+interface Sample {
+  t: number; x: number; y: number;
+  /** Palm centre and size in the picture, for punches. Units are picture heights. */
+  px?: number; py?: number; size?: number;
+}
 
 export interface HandState {
   present: boolean;
@@ -90,6 +116,10 @@ export class HandEngine {
   mirror = true;
   calibration: Calibration | null = null;
   events: GestureEvent[] = [];
+  /** The game says whether something is held: then a punch waits for the end of the swing. */
+  carrying = false;
+  /** Live values for the playground: 1 means the gesture happens. */
+  meters = { letGo: 0, closed: 0, punch: 0 };
 
   private fx = new OneEuro();
   private fy = new OneEuro();
@@ -106,7 +136,13 @@ export class HandEngine {
   private offset: { x: number; y: number } | null = null;
   private history: Sample[] = [];
   private gap = 0;
-  private pinchSince = 0;
+  /** What "closed" looks like in the current pinch, and which finger holds. */
+  private grip = { finger: 0, flat: 0, deep: 0, flat0: 0, deep0: 0 };
+  /** Widest gap since the last pinch: fingers must close again before the next one. */
+  private wide = 1;
+  private tightest = 0;
+  private fistSince = 0;
+  private swing: { way: 'down' | 'camera'; x: number; y: number; peak: number; firedAt: number } | null = null;
   private fistEndedAt = -1e9;
   private pendingSince: Partial<Record<'pinch' | 'fist' | 'release' | 'unfist', number>> = {};
   private jump: Sample | null = null;
@@ -138,11 +174,13 @@ export class HandEngine {
       this.fx.reset(); this.fy.reset(); this.history = [];
       this.pendingSince = {};
       this.state = 'relaxed';
+      this.wide = 1;
+      this.swing = null;
     }
     this.frame = frame;
     this.metrics = m;
     this.lastSeen = t;
-    this.history.push({ t, x: raw.x, y: raw.y });
+    this.history.push({ t, x: raw.x, y: raw.y, px: m.palm.x * frame.aspect, py: m.palm.y, size: m.size });
     while (this.history.length > 40) this.history.shift();
     this.x = this.fx.next(raw.x, t);
     this.y = this.fy.next(raw.y, t);
@@ -156,75 +194,147 @@ export class HandEngine {
   private miss(t: number) {
     if (!this.present) return;
     const lost = t - this.lastSeen;
-    const holding = this.state === 'pinch';
+    // A punch is fast, so the camera often loses the hand before the end of it.
+    if (this.state === 'fist' && lost > 90) this.punch(this.lastSeen, true);
+    const holding = this.state === 'pinch' || (this.state === 'fist' && this.carrying);
     if (lost < (holding ? TIMING.graceHoldingMs : TIMING.graceMs)) return;
-    if (holding) {
+    if (this.state === 'pinch' || this.state === 'fist') {
       // Fast hands blur and vanish exactly at the throw, so finish the throw the player started.
       const v = velocity(this.history, this.lastSeen, TIMING.throwWindowMs);
       const fast = Math.hypot(v.vx, v.vy) > TIMING.fastLoss;
-      this.emit('pinchEnd', fast ? v : { vx: 0, vy: 0 }, true);
-    } else if (this.state === 'fist') {
-      this.emit('fistEnd');
+      this.emit(this.state === 'pinch' ? 'pinchEnd' : 'fistEnd', fast ? v : { vx: 0, vy: 0 }, true);
     }
     this.state = 'none';
     this.present = false;
     this.vx = this.vy = 0;
     this.offset = null;
+    this.swing = null;
     this.emit('lost');
   }
 
   private classify(m: HandMetrics, t: number) {
     const th = this.thresholds;
+    this.meters = { letGo: 0, closed: m.fist / th.fistStart, punch: 0 };
     const held = (key: keyof typeof this.pendingSince, on: boolean, sure: boolean) => {
       if (!on) { delete this.pendingSince[key]; return false; }
       const since = this.pendingSince[key] ??= t;
       return sure || t - since >= TIMING.confirmMs;
     };
-
-    const fistNow = held('fist', m.fist > th.fistStart, m.fist > lerp(th.fistStart, 1, 0.5));
+    const throwV = () => velocity(this.history, t, TIMING.throwWindowMs + this.gap);
 
     if (this.state === 'fist') {
-      if (held('unfist', m.fist < th.fistEnd, m.fist < th.fistEnd * 0.6)) {
+      this.tightest = Math.max(this.tightest, m.fist);
+      const opened = this.tightest - m.fist;
+      this.meters.letGo = opened / th.fistRelease;
+      if (held('unfist', opened > th.fistRelease, opened > th.fistRelease * 1.7)) {
         this.fistEndedAt = t;
         this.state = 'relaxed';
-        this.emit('fistEnd');
+        this.wide = m.pinchGap;
+        this.swing = null;
+        this.emit('fistEnd', throwV());
+        return;
       }
+      this.punch(t, false);
       return;
     }
 
+    // Always two frames: recognition sometimes shows a tight pinch as a fist for one frame.
+    const fistNow = held('fist', m.fist > th.fistStart, false);
+
     if (this.state === 'pinch') {
-      if (fistNow && t - this.pinchSince < TIMING.pinchToFistMs) {
-        this.emit('pinchCancel');
-        this.startFist(t);
-        return;
-      }
-      // Squeezing harder turns a pinch into a fist shape: that is still a grip.
-      const gripping = m.pinchGap < th.pinchEnd || m.fist > th.fistEnd;
-      if (held('release', !gripping, m.pinchGap > th.pinchEnd * 1.3)) {
-        const v = velocity(this.history, t, TIMING.throwWindowMs + this.gap);
+      // Squeezing the whole hand turns "hold one" into "hold everyone near".
+      if (fistNow) { this.startFist(t); return; }
+      const rise = this.gripRise(m, t);
+      this.meters.letGo = rise / th.release;
+      if (held('release', rise > th.release, rise > th.release * 2.5)) {
         this.state = 'relaxed';
-        this.emit('pinchEnd', v);
+        this.wide = m.pinchGap;
+        this.pendingSince = {};
+        this.emit('pinchEnd', throwV());
       }
       return;
     }
 
     if (fistNow) { this.startFist(t); return; }
-    const canPinch = t - this.fistEndedAt > TIMING.afterFistMs && m.fist < th.fistStart;
+    const closing = m.pinchGap < this.wide - 0.09;
+    this.wide = Math.max(m.pinchGap, this.wide - 0.004);
+    const canPinch = t - this.fistEndedAt > TIMING.afterFistMs && m.fist < th.fistStart && closing;
     if (held('pinch', canPinch && m.pinchGap < th.pinchStart, m.pinchGap < th.pinchStart * 0.75 && m.fist < 0.4)) {
       this.state = 'pinch';
-      this.pinchSince = t;
+      const finger = m.gaps[1].flat + m.gaps[1].deep < (m.gaps[0].flat + m.gaps[0].deep) * 0.8 ? 1 : 0;
+      const { flat, deep } = m.gaps[finger];
+      this.grip = { finger, flat, deep, flat0: flat, deep0: deep };
       this.pendingSince = {};
       this.emit('pinchStart');
       return;
     }
-    const flat = Math.max(...m.curls) < 0.35 && m.pinchGap > th.pinchEnd;
+    const flat = Math.max(...m.curls) < 0.35 && m.pinchGap > th.pinchStart + 0.2;
     this.state = flat ? 'open' : 'relaxed';
+  }
+
+  /**
+   * How far the fingertips have parted since they were together. The picture sees a sideways
+   * opening, 3D sees one towards the camera, so the larger of the two counts.
+   */
+  private gripRise(m: HandMetrics, t: number): number {
+    const g = this.grip, now = m.gaps[g.finger];
+    const dt = Math.min(100, t - (this.history[this.history.length - 2]?.t ?? t));
+    for (const [key, floor] of [['flat', 'flat0'], ['deep', 'deep0']] as const) {
+      const v = now[key];
+      if (v < g[key]) { g[key] += (v - g[key]) * 0.5; g[floor] = Math.min(g[floor], g[key]); }
+      // Fingers relax a little on a long carry. Follow that slowly, and only a little.
+      else g[key] = Math.min(g[floor] + 0.05, g[key] + (v - g[key]) * (1 - Math.exp(-dt / 1500)));
+    }
+    return Math.max(now.flat - g.flat, now.deep - g.deep);
+  }
+
+  /** Looks for a closed hand swung down or pushed to the camera. */
+  private punch(t: number, vanished: boolean) {
+    const h = this.history, now = h[h.length - 1];
+    if (!now?.size || now.py === undefined || now.px === undefined) return;
+    const k = this.thresholds.punch * (vanished ? 0.75 : 1);
+    const recent = h.filter((s) => now.t - s.t <= 230);
+    const back = recent.filter((s) => now.t - s.t >= 60 && now.t - s.t <= 135)[0];
+    if (!back) return;
+    const dt = (now.t - back.t) / 1000;
+    const down = (now.py - back.py!) / now.size / dt, side = Math.abs(now.px - back.px!) / now.size / dt;
+    const top = recent.reduce((a, b) => (b.py! < a.py! ? b : a));
+    // The palm changes its shape while the hand closes, so size counts only after that.
+    const shut = recent.filter((s) => s.t >= this.fistSince + 60);
+    const small = shut.length ? shut.reduce((a, b) => (b.size! < a.size! ? b : a)) : now;
+    const rate = back.t >= this.fistSince + 60 ? Math.log(now.size / back.size!) / dt : 0;
+
+    this.meters.punch = Math.max(down / PUNCH.down, Math.log(now.size / small.size!) / PUNCH.growth, 0) / k;
+    if (this.swing) {
+      const s = this.swing, speed = s.way === 'down' ? down : rate, need = s.way === 'down' ? PUNCH.down : PUNCH.growthRate;
+      s.peak = Math.max(s.peak, speed);
+      if (!s.firedAt && (vanished || speed < s.peak * 0.45)) this.firePunch(t);
+      else if (s.firedAt && speed < need * 0.3 && t - s.firedAt > PUNCH.rearmMs) this.swing = null;
+      return;
+    }
+    const isDown = down > PUNCH.down * k && down > side * 1.2 && (now.py - top.py!) / now.size > PUNCH.travel * k;
+    const isPush = Math.log(now.size / small.size!) > PUNCH.growth * k && rate > PUNCH.growthRate * k;
+    if (!isDown && !isPush) return;
+    // Aim where the swing began: the swing itself drags the cursor away from the target.
+    const from = isDown ? top : small;
+    this.swing = { way: isDown ? 'down' : 'camera', x: from.x, y: from.y, peak: isDown ? down : rate, firedAt: 0 };
+    // An empty fist hits at once. A full one waits, because opening it now would be a throw.
+    if (!this.carrying || vanished) this.firePunch(t);
+  }
+
+  private firePunch(t: number) {
+    const s = this.swing!;
+    s.firedAt = t;
+    this.events.push({ type: 'punch', x: s.x, y: s.y, vx: 0, vy: 0, way: s.way });
   }
 
   private startFist(t: number) {
     // Curling the fingers drags the cursor, so aim where the hand was just before.
     const before = this.history.filter((s) => t - s.t >= 90 && t - s.t < 260).pop();
     this.state = 'fist';
+    this.fistSince = t;
+    this.tightest = 0;
+    this.swing = null;
     this.pendingSince = {};
     this.events.push({ type: 'fistStart', x: before?.x ?? this.x, y: before?.y ?? this.y, vx: 0, vy: 0 });
   }

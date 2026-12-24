@@ -5,7 +5,7 @@ import type { Crop } from '../input/processor.ts';
 import { Sound } from './audio.ts';
 import { Creature, type Kind } from './creature.ts';
 import { Fx } from './fx.ts';
-import { HandView, SLAM_FALL } from './handView.ts';
+import { GRAB_RADIUS, HandView, SLAM_FALL } from './handView.ts';
 import { buildNight, DAWN, outcome, type Spawn, stars, waveAt } from './waves.ts';
 import { groundY, type House, ISLAND, SHORE, TOWER, World } from './world.ts';
 
@@ -14,10 +14,13 @@ const GRAVITY = 24;
 const HOVER = 1.02;
 const CARRY = 2.5;
 const SLAM = { kill: 1.6, push: 3.7, cooldown: 0.42 };
+/** How many fit into the closed hand. */
+const FULL_HAND = 10;
 const VILLAGERS = 7;
 const POINTS: Record<Kind, number> = { villager: 0, grunt: 10, runner: 15, brute: 40 };
 
 export type GameNews =
+  | { type: 'bunch'; count: number }
   | { type: 'lift' | 'guard' | 'repair' | 'splash' | 'squash'; enemy: boolean }
   | { type: 'wave'; index: number }
   | { type: 'rest' }
@@ -45,7 +48,10 @@ export class Game {
   /** Bigger for the camera hand and for fingers, smaller for the exact mouse. */
   reach = 1.35;
   candidate: Creature | null = null;
-  heldOne: Creature | null = null;
+  /** Everyone in the hand. One after a pinch, many after a whole-hand grab. */
+  held: Creature[] = [];
+  /** Playground: practice enemies walk around instead of standing still. */
+  roam = false;
   /** Used when the camera loses the hand: time almost stops, so the player is not punished. */
   timeScale = 1;
   private physics: RAPIER.World;
@@ -96,7 +102,7 @@ export class Game {
   // ---------------------------------------------------------------- rounds
 
   calm() { this.reset(); this.mode = 'calm'; }
-  practice() { this.reset(); this.mode = 'practice'; this.world.setNight(0); }
+  practice(roam = false) { this.reset(); this.roam = roam; this.mode = 'practice'; this.world.setNight(0); }
 
   startNight(seed = Math.floor(Math.random() * 1e9)) {
     this.reset();
@@ -107,7 +113,8 @@ export class Game {
   private reset() {
     for (const c of [...this.creatures]) this.remove(c);
     this.creatures = [];
-    this.heldOne = this.candidate = null;
+    this.held = [];
+    this.candidate = null;
     for (const r of this.rocks) this.world.scene.remove(r.mesh);
     this.rocks = []; this.slams = [];
     this.world.resetHouses();
@@ -193,7 +200,7 @@ export class Game {
     const dt = real * this.timeScale * this.fx.slow;
     this.time += dt;
     this.slamReady = Math.max(0, this.slamReady - real);
-    this.lift += ((this.heldOne ? 1 : 0) - this.lift) * Math.min(1, real * 10);
+    this.lift += ((this.held.length ? 1 : 0) - this.lift) * Math.min(1, real * 10);
     if (s.present) this.at(s.x, s.y, HOVER + (CARRY - HOVER) * this.lift, this.grip);
     this.ground.set(this.grip.x, groundY(this.grip.x, this.grip.z), this.grip.z);
     this.ground.y = Math.max(this.ground.y, ISLAND.sea + 0.02);
@@ -201,7 +208,7 @@ export class Game {
       this.gripV.lerp(this.tmp.copy(this.grip).sub(this.lastGrip).divideScalar(real), Math.min(1, real * 18));
       this.lastGrip.copy(this.grip);
     }
-    this.candidate = this.heldOne || !s.present ? null : this.pick(s.x, s.y);
+    this.candidate = this.held.length || !s.present ? null : this.pick(s.x, s.y);
 
     if (this.mode === 'night') this.runNight(dt);
     else if (this.mode === 'calm') this.world.setNight(0.08 + Math.sin(this.time * 0.05) * 0.06);
@@ -223,7 +230,7 @@ export class Game {
     this.fx.update(dt, real);
     if (this.time > this.comboUntil) this.combo = 0;
 
-    this.hand.update(real, s, mirror, crop, cam, this.grip, this.ground, !!this.candidate);
+    this.hand.update(real, s, mirror, crop, cam, this.grip, this.ground, !!this.candidate, this.held.length);
 
     const k = this.fx.shake ** 2;
     if (k > 0) {
@@ -265,7 +272,7 @@ export class Game {
 
   private finish(won: boolean) {
     this.mode = 'over';
-    if (this.heldOne) this.release(this.heldOne, 0, 0);
+    this.letGo(0, 0);
     if (won) {
       this.sound.win();
       this.world.setNight(1);
@@ -278,9 +285,10 @@ export class Game {
 
   private handle(e: GestureEvent) {
     if (e.type === 'pinchStart') this.grab(e);
-    else if (e.type === 'pinchCancel') { if (this.heldOne) this.release(this.heldOne, 0, 0); }
-    else if (e.type === 'pinchEnd') { if (this.heldOne) this.throwIt(this.heldOne, e); }
-    else if (e.type === 'fistStart') this.slam(e);
+    else if (e.type === 'pinchCancel') this.letGo(0, 0);
+    else if (e.type === 'pinchEnd' || e.type === 'fistEnd') this.throwAll(e);
+    else if (e.type === 'fistStart') this.grabAll(e);
+    else if (e.type === 'punch') this.slam(e);
   }
 
   /** The creature nearest to the cursor on screen, enemies slightly preferred. */
@@ -302,41 +310,89 @@ export class Game {
 
   private grab(e: GestureEvent) {
     const c = this.pick(e.x, e.y);
-    if (!c || this.heldOne) return;
+    if (!c || this.held.length) return;
+    this.take(c);
+    this.sound.grab(c.enemy);
+    this.onNews?.({ type: 'lift', enemy: c.enemy });
+  }
+
+  /** Everyone inside the big circle, enemies first. Workers stay at their jobs. */
+  inCircle(x: number, z: number) {
+    return this.creatures.filter((c) => c.grabbable && c.state !== 'guard' && c.state !== 'repair')
+      .map((c) => ({ c, d: Math.hypot(c.pos.x - x, c.pos.z - z) - (c.stats.scale - 1) * 0.5 }))
+      .filter((o) => o.d < GRAB_RADIUS)
+      .sort((a, b) => Number(b.c.enemy) - Number(a.c.enemy) || a.d - b.d)
+      .map((o) => o.c);
+  }
+
+  private grabAll(e: GestureEvent) {
+    if (this.mode === 'over') return;
+    const p = this.at(e.x, e.y, HOVER, new THREE.Vector3());
+    const all = this.inCircle(p.x, p.z).slice(0, FULL_HAND - this.held.length);
+    this.fx.ring(p.x, groundY(p.x, p.z) + 0.08, p.z, GRAB_RADIUS, 0xffd94a, 0.35);
+    if (!all.length) return;
+    for (const c of all) this.take(c);
+    this.sound.grab(all[0].enemy);
+    if (this.held.length > 1) {
+      this.sound.combo(Math.min(5, this.held.length - 1));
+      this.fx.hit(0.25, 30);
+      this.popup(`GOT ${this.held.length}!`, all[0], 'big', 1);
+    }
+    this.onNews?.({ type: 'bunch', count: this.held.length });
+  }
+
+  private take(c: Creature) {
+    this.fx.dust(c.pos.x, c.pos.z, c.pos.y + 0.1, 5, 0.7);
     this.dropBody(c);
     c.set('held');
     c.chain = 0; c.touched.clear();
     c.group.quaternion.identity();
     this.hand.overlay.add(c.group);
-    this.heldOne = c;
-    this.sound.grab(c.enemy);
-    this.fx.dust(c.pos.x, c.pos.z, c.pos.y + 0.1, 5, 0.7);
-    this.onNews?.({ type: 'lift', enemy: c.enemy });
+    this.held.push(c);
   }
 
   private heldMotion(real: number) {
-    const c = this.heldOne;
-    if (!c || real <= 0) return;
-    // A small pendulum hanging from the fingers.
-    const h = c.held, right = this.gripV.x, fwd = this.gripV.z;
-    const k = Math.min(real, 0.033);
-    h.swingV += (THREE.MathUtils.clamp(-right * 0.075, -1.3, 1.3) - h.swing) * 130 * k - h.swingV * 8 * k;
-    h.tiltV += (THREE.MathUtils.clamp(fwd * 0.05, -0.9, 0.9) - h.tilt) * 130 * k - h.tiltV * 8 * k;
-    h.swing += h.swingV * k; h.tilt += h.tiltV * k;
-    c.group.rotation.set(h.tilt, 0, h.swing);
-    this.tmp.set(0, -c.height * 0.93, 0).applyEuler(c.group.rotation);
-    c.pos.copy(this.grip).add(this.tmp);
+    if (!this.held.length || real <= 0) return;
+    // Small pendulums hanging from the fingers.
+    const right = this.gripV.x, fwd = this.gripV.z, k = Math.min(real, 0.033), n = this.held.length;
+    const side = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+    this.held.forEach((c, i) => {
+      const h = c.held;
+      h.swingV += (THREE.MathUtils.clamp(-right * 0.075, -1.3, 1.3) - h.swing) * (130 - i * 6) * k - h.swingV * 8 * k;
+      h.tiltV += (THREE.MathUtils.clamp(fwd * 0.05, -0.9, 0.9) - h.tilt) * (130 - i * 6) * k - h.tiltV * 8 * k;
+      h.swing += h.swingV * k; h.tilt += h.tiltV * k;
+      // A bunch sticks out around the closed hand.
+      const a = n > 1 ? -Math.PI / 2 + (i - (n - 1) / 2) * Math.min(0.85, 5.2 / n) : 0, r = n > 1 ? 0.85 + (i % 2) * 0.25 : 0;
+      c.group.rotation.set(h.tilt, 0, h.swing + (n > 1 ? (a + Math.PI / 2) * 0.55 : 0));
+      this.tmp.set(0, -c.height * (n > 1 ? 0.5 : 0.93), 0).applyEuler(c.group.rotation);
+      const want = this.tmp.add(this.slams.length ? this.hand.grip : this.grip).addScaledVector(side, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r);
+      // Those grabbed from the edge of the circle fly into the hand instead of jumping there.
+      c.pos.lerp(want, c.age < 0.16 ? 1 - Math.exp(-real * 26) : 1);
+    });
   }
 
-  private throwIt(c: Creature, e: GestureEvent) {
+  private throwAll(e: GestureEvent) {
+    if (!this.held.length) return;
     // Screen speed to ground speed at this very place on the island.
     const a = this.at(e.x, e.y, CARRY, new THREE.Vector3()), b = this.at(e.x + e.vx * 0.05, e.y + e.vy * 0.05, CARRY, new THREE.Vector3());
-    const v = b.sub(a).multiplyScalar(20 * 0.62 / Math.sqrt(c.stats.weight));
-    this.release(c, v.x, v.z);
+    const v = b.sub(a).multiplyScalar(20 * 0.62);
+    this.letGo(v.x, v.z);
+  }
+
+  private letGo(vx: number, vz: number) {
+    const all = this.held, n = all.length;
+    this.held = [];
+    const ids = all.map((c) => c.id);
+    all.forEach((c, i) => {
+      // A bunch spreads like a handful of peas, and does not bowl itself over.
+      const k = (n > 1 ? 0.85 + Math.random() * 0.35 : 1) / Math.sqrt(c.stats.weight), turn = n > 1 ? (i / (n - 1) - 0.5) * 0.45 : 0;
+      const cos = Math.cos(turn), sin = Math.sin(turn);
+      if (n > 1) for (const id of ids) c.touched.add(id);
+      this.release(c, (vx * cos - vz * sin) * k, (vx * sin + vz * cos) * k);
+    });
   }
 
   private release(c: Creature, vx: number, vz: number) {
-    this.heldOne = null;
     this.world.scene.add(c.group);
     let speed = Math.hypot(vx, vz);
     const soft = speed < 3;
@@ -347,7 +403,7 @@ export class Game {
       vx *= limit; vz *= limit; speed *= limit;
       // Help throws that would stop just short of the water.
       if (c.enemy) {
-        const up = 2.4 + speed * 0.32, air = (up + Math.sqrt(up * up + 2 * GRAVITY * c.pos.y)) / GRAVITY;
+        const up = 2.4 + speed * 0.32, air = (up + Math.sqrt(up * up + 2 * GRAVITY * Math.max(0, c.pos.y))) / GRAVITY;
         for (let k = 1; k <= 1.4; k += 0.1) {
           if (Math.hypot(c.pos.x + vx * air * k, c.pos.z + vz * air * k) > SHORE + 0.7) { vx *= k; vz *= k; break; }
         }
@@ -397,7 +453,7 @@ export class Game {
   }
 
   private slam(e: GestureEvent) {
-    if (this.slamReady > 0 || this.heldOne || this.mode === 'over') return;
+    if (this.slamReady > 0 || this.mode === 'over') return;
     this.slamReady = SLAM.cooldown;
     const p = this.at(e.x, e.y, HOVER, new THREE.Vector3());
     // Land on the enemy that is almost under the fist.
@@ -417,6 +473,16 @@ export class Game {
     }
     const y = groundY(x, z);
     let hits = 0;
+    // Whoever is in the fist hits the ground first.
+    const inFist = this.held;
+    this.held = [];
+    inFist.forEach((c, i) => {
+      const a = (i / inFist.length) * 6.28, d = inFist.length > 1 ? 0.9 : 0;
+      this.world.scene.add(c.group);
+      c.pos.set(x + Math.cos(a) * d, groundY(x + Math.cos(a) * d, z + Math.sin(a) * d), z + Math.sin(a) * d);
+      c.group.rotation.set(0, a, 0);
+      c.set('stun');
+    });
     for (const c of [...this.creatures]) {
       if (!c.onFeet) continue;
       const dx = c.pos.x - x, dz = c.pos.z - z, d = Math.hypot(dx, dz);
@@ -570,7 +636,7 @@ export class Game {
     this.dropBody(c);
     c.group.removeFromParent();
     c.set('gone');
-    if (this.heldOne === c) this.heldOne = null;
+    if (this.held.includes(c)) this.held = this.held.filter((o) => o !== c);
     this.creatures.splice(this.creatures.indexOf(c), 1);
   }
 
@@ -615,7 +681,12 @@ export class Game {
       case 'emerge':
       case 'walk': {
         if (c.enemy) {
-          if (passive) { c.group.rotation.y = c.heading; this.stand(c, dt); break; }
+          if (passive) {
+            if (!this.roam) c.group.rotation.y = c.heading;
+            else if ((c.timer -= dt) < 0 || this.walkTo(c, c.goal.x, c.goal.z, c.stats.speed * 0.6, dt) < 0.3) this.wander(c);
+            this.stand(c, dt);
+            break;
+          }
           if (this.mode === 'over' && this.housesStanding) { c.set('flee'); break; }
           const h = this.nearestHouse(c);
           if (!h) { this.stand(c, dt); break; }

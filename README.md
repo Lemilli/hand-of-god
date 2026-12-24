@@ -1,6 +1,6 @@
 # Hand of God
 
-A browser 3D game where your real hand becomes the giant hand of a god. The webcam sees your hand, and it appears over a tiny island. Pinch to grab villagers and enemies, throw them into the sea, close your fist to smash.
+A browser 3D game where your real hand becomes the giant hand of a god. The webcam sees your hand, and it appears over a tiny island. Pinch to grab one, close the whole hand to grab everyone in the circle, open to throw, punch to smash.
 
 This is an early playable version: one tutorial and one night of 2.5 minutes. It exists to answer two questions. Is hand recognition reliable enough? Is grabbing and throwing fun?
 
@@ -37,11 +37,14 @@ If the page does not open, check that the computer's firewall allows Node.js, an
 
 | Action | Camera | Mouse | Touch |
 | --- | --- | --- | --- |
-| Grab | Pinch thumb and index finger | Hold the left button | Hold a finger |
-| Throw | Swing and open the fingers | Let go while moving | Let go while moving |
-| Smash | Close the fist | Right click, Space or a quick click | Tap, or the red button |
+| Grab one | Pinch thumb and index finger | Hold the left button | Hold a finger |
+| Grab everyone in the big circle | Close the whole hand | Hold the right button | Add a second finger |
+| Throw | Swing and part the fingers a little | Let go while moving | Let go while moving |
+| Smash | Fist, then swing it down or push it at the camera | Quick right click, Space or a quick click | Tap, or the red button |
 
 Put a villager on the tower and they throw rocks at enemies. Put one next to a damaged house and they repair it.
+
+**Playground** (main menu or pause) has no timer and no losing. With a camera it shows live bars for each gesture and sliders to make them easier or harder. The sliders are remembered on this device.
 
 Keys: `D` debug panel, `P` pause, `S` sound, `R` restart the night, `C` calibrate again, `M` switch to the mouse.
 
@@ -53,7 +56,9 @@ Recognition runs on the device with [MediaPipe Hand Landmarker](https://ai.googl
 
 - Cursor from the palm, not the fingertips, so opening the fingers does not spoil the throw.
 - One Euro filter and a small prediction to hide the delay.
-- Separate start and end thresholds for each gesture, tuned to the player's hand in the tutorial.
+- Letting go is relative: a pinch ends when the fingertips part by about 1 cm from where they were while holding. The next pinch needs a real closing, so it does not flicker.
+- A pinch and a closed hand differ by the index finger, so folded other fingers do not confuse them.
+- A punch lands where the swing began. With a full hand it waits for the end of the swing, because opening the hand on the way is a throw.
 - A held item survives half a second without the hand. If the hand vanishes in a fast swing, it counts as a throw.
 - Brightness is measured on the hand, and dark frames are brightened before recognition.
 - If the hand is lost during a night, time almost stops.

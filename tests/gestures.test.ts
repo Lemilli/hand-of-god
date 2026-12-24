@@ -48,14 +48,37 @@ describe('pinch', () => {
     }
   });
 
-  it('does not flicker with noise between the two thresholds', () => {
-    const p = new Player({ noise: 0.05 }).hold({}, 200).hold({ pinch: 1 }, 200);
-    const r = rng(3);
-    // Fingers drift apart to the middle of the dead zone while carrying.
-    for (let i = 0; i < 120; i++) p.frame({ pinch: 0.76 + r() * 0.12 });
+  it('ends when the fingertips part by about a centimetre and a half', () => {
+    for (const others of [0, 0.5, 1]) {
+      for (const base of [{}, { left: true }, { roll: 0.6 }]) {
+        const p = new Player({ ...base, others }).hold({}, 200).hold({ pinch: 1 }, 400);
+        const t0 = p.t;
+        p.hold({ pinch: 0.75 }, 300);
+        expect(p.names()).toEqual(['found', 'pinchStart', 'pinchEnd']);
+        expect(p.last('pinchEnd')!.t - t0).toBeLessThanOrEqual(100);
+      }
+    }
+  });
+
+  it('does not grab again while the fingers stay slightly open, but does after closing', () => {
+    const p = new Player({ noise: 0.02 }).hold({}, 200).hold({ pinch: 1 }, 300).hold({ pinch: 0.75 }, 1500);
     expect(p.count('pinchStart')).toBe(1);
-    expect(p.count('pinchEnd')).toBe(0);
-    p.hold({}, 200);
+    p.hold({ pinch: 1 }, 200);
+    expect(p.count('pinchStart')).toBe(2);
+  });
+
+  it('does not drop anything on a long shaky carry', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const p = new Player({ noise: 0.03 });
+      p.random = rng(seed * 97);
+      p.hold({}, 200).hold({ pinch: 1 }, 5000);
+      expect(p.names()).toEqual(['found', 'pinchStart']);
+    }
+  });
+
+  it('is not confused by folded other fingers', () => {
+    const p = new Player({ others: 1 }).hold({}, 200).hold({ pinch: 1 }, 800).hold({ pinch: 0 }, 300);
+    expect(p.count('fistStart')).toBe(0);
     expect(p.count('pinchEnd')).toBe(1);
   });
 
@@ -71,9 +94,11 @@ describe('pinch', () => {
     expect(p.last('pinchStart')!.t - t0).toBeLessThanOrEqual(70);
   });
 
-  it('keeps the grip when the player squeezes into a fist', () => {
+  it('grows into a whole-hand grab when the player squeezes', () => {
     const p = new Player().hold({}, 200).hold({ pinch: 1 }, 500).move({ pinch: 1 }, { pinch: 0.5, fist: 1 }, 200).hold({ fist: 1 }, 400);
-    expect(p.names()).toEqual(['found', 'pinchStart']);
+    expect(p.count('fistStart')).toBe(1);
+    expect(p.last('fistStart')).toBeDefined();
+    expect(p.count('fistEnd')).toBe(0);
   });
 });
 
@@ -103,18 +128,30 @@ describe('throw', () => {
   });
 });
 
-describe('fist', () => {
-  it('starts and ends once, without a pinch on the way', () => {
+describe('whole hand', () => {
+  it('grabs once and lets go once', () => {
     const p = new Player().hold({}, 300).move({}, { fist: 1 }, 150).hold({ fist: 1 }, 400).move({ fist: 1 }, { fist: 0 }, 150).hold({}, 300);
     expect(p.count('fistStart')).toBe(1);
     expect(p.count('fistEnd')).toBe(1);
-    expect(p.count('pinchStart') - p.count('pinchCancel')).toBe(0);
-    expect(p.count('pinchEnd')).toBe(0);
+    expect(p.count('punch')).toBe(0);
   });
 
-  it('turns an accidental pinch into a slam when the hand keeps closing', () => {
-    const p = new Player().hold({}, 300).frame({ pinch: 1 }).frame({ pinch: 1 }).move({ pinch: 1 }, { pinch: 0.3, fist: 1 }, 100).hold({ fist: 1 }, 200);
-    expect(p.names()).toEqual(['found', 'pinchStart', 'pinchCancel', 'fistStart']);
+  it('lets go when it opens only partly', () => {
+    const p = new Player().hold({}, 300).hold({ fist: 1 }, 400).hold({ fist: 0.55 }, 200);
+    expect(p.count('fistEnd')).toBe(1);
+  });
+
+  it('stays closed when the measurement shakes', () => {
+    const p = new Player({ noise: 0.03 }).hold({}, 300).hold({ fist: 1 }, 5000);
+    expect(p.names()).toEqual(['found', 'fistStart']);
+  });
+
+  it('throws with the speed of the hand', () => {
+    const p = new Player().hold({ x: 0.35 }, 300).hold({ x: 0.35, fist: 1 }, 300);
+    p.engine.carrying = true;
+    p.move({ x: 0.35, fist: 1 }, { x: 0.65 }, 200).move({ x: 0.65, fist: 1 }, { x: 0.68, fist: 0 }, 80).hold({ x: 0.68 }, 200);
+    expect(Math.abs(p.last('fistEnd')!.vx)).toBeGreaterThan(1);
+    expect(p.count('punch')).toBe(0);
   });
 
   it('hits where the hand was aiming', () => {
@@ -123,6 +160,72 @@ describe('fist', () => {
     p.move({ x: 0.4, y: 0.4 }, { fist: 1 }, 130).hold({ x: 0.4, y: 0.4, fist: 1 }, 100);
     const e = p.last('fistStart')!;
     expect(Math.hypot(e.x - aim.x, e.y - aim.y)).toBeLessThan(0.05);
+  });
+});
+
+describe('punch', () => {
+  const fist = { fist: 1, y: 0.35, size: 0.2 };
+  const ready = (carrying = false) => {
+    const p = new Player().hold({ y: 0.35, size: 0.2 }, 300).hold(fist, 500);
+    p.engine.carrying = carrying;
+    return p;
+  };
+
+  it('is a fast swing down, aimed where the swing began', () => {
+    const p = ready();
+    const aim = p.engine.sample(p.t), t0 = p.t;
+    p.move(fist, { y: 0.65 }, 170).hold({ ...fist, y: 0.65 }, 400);
+    const e = p.last('punch')!;
+    expect(p.count('punch')).toBe(1);
+    expect(e.way).toBe('down');
+    expect(e.t - t0).toBeLessThan(150);
+    expect(Math.hypot(e.x - aim.x, e.y - aim.y)).toBeLessThan(0.08);
+  });
+
+  it('is a fast push towards the camera', () => {
+    const p = ready().move(fist, { size: 0.3 }, 200).hold({ ...fist, size: 0.3 }, 400);
+    expect(p.count('punch')).toBe(1);
+    expect(p.last('punch')!.way).toBe('camera');
+  });
+
+  it('works again after the hand comes back, and the way back is not a punch', () => {
+    const p = ready();
+    for (let i = 0; i < 3; i++) p.move(fist, { y: 0.65 }, 170).hold({ ...fist, y: 0.65 }, 150).move({ ...fist, y: 0.65 }, { y: 0.35 }, 250).hold(fist, 200);
+    expect(p.count('punch')).toBe(3);
+  });
+
+  it('ignores calm movement, sideways swings and an open hand', () => {
+    const calm = ready().move(fist, { y: 0.65 }, 900).move({ ...fist, y: 0.65 }, { size: 0.3 }, 1200);
+    const side = ready().move(fist, { x: 0.75 }, 170);
+    const open = new Player().hold({ y: 0.35 }, 300).move({ y: 0.35 }, { y: 0.65 }, 170).hold({ y: 0.65 }, 200);
+    expect([calm, side, open].map((p) => p.count('punch'))).toEqual([0, 0, 0]);
+  });
+
+  it('is not triggered by closing the hand or by noise', () => {
+    for (let seed = 1; seed <= 10; seed++) {
+      const p = new Player({ noise: 0.03, size: 0.2 });
+      p.random = rng(seed * 31);
+      p.hold({}, 300).move({}, { fist: 1 }, 130).hold({ fist: 1 }, 2000);
+      expect(p.count('punch')).toBe(0);
+    }
+  });
+
+  it('with a full hand waits for the end of the swing', () => {
+    const p = ready(true).move(fist, { y: 0.7 }, 200);
+    expect(p.count('punch')).toBe(0);
+    p.hold({ ...fist, y: 0.7 }, 200);
+    expect(p.count('punch')).toBe(1);
+  });
+
+  it('with a full hand becomes a throw when the hand opens in the swing', () => {
+    const p = ready(true).move(fist, { y: 0.6 }, 170).move({ ...fist, y: 0.6 }, { y: 0.68, fist: 0 }, 70).hold({ y: 0.68, size: 0.2 }, 300);
+    expect(p.count('punch')).toBe(0);
+    expect(p.last('fistEnd')!.vy).toBeGreaterThan(1);
+  });
+
+  it('counts when the camera loses the fist in the swing', () => {
+    const p = ready().move(fist, { y: 0.52 }, 100).hold(null, 200);
+    expect(p.count('punch')).toBe(1);
   });
 });
 

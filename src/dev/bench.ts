@@ -2,6 +2,7 @@ import { DEFAULT_THRESHOLDS } from '../input/gestures.ts';
 import { measureHand } from '../input/metrics.ts';
 import { type Delegate, HandProcessor } from '../input/processor.ts';
 import { Tracker } from '../input/tracker.ts';
+import { poseHand } from '../input/syntheticHand.ts';
 import { FakeCamera, type FakePose } from './fakeCamera.ts';
 
 /** Developer page: open /bench.html while the dev server runs. Uses a drawn hand, not a person. */
@@ -55,6 +56,35 @@ async function accuracy(delegate: Delegate) {
   return rows;
 }
 
+/** How well small openings of the fingers are seen: real gap against measured gap, in palm lengths. */
+async function openings(delegate: Delegate, light = 1, noise = 0.01) {
+  const p = await HandProcessor.create('/', delegate);
+  let t = 100;
+  const rows: string[] = [];
+  for (const others of [0, 0.7]) {
+    for (const pinch of [1, 0.95, 0.9, 0.85, 0.8, 0.7, 0.5]) {
+      const v: number[][] = [];
+      for (let i = 0; i < 26; i++) {
+        const a = (i / 26) * Math.PI * 2;
+        Object.assign(cam.pose, { fist: 0, pinch, others, light, noise, x: 0.5 + Math.cos(a) * 0.05, y: 0.5 + Math.sin(a) * 0.05, roll: Math.sin(a) * 0.1, size: 0.24 });
+        cam.draw();
+        const bmp = await createImageBitmap(cam.canvas);
+        const r = p.process(bmp, 640, 480, (t += 33), false);
+        bmp.close();
+        if (i < 6 || !r.frame) continue;
+        const m = measureHand(r.frame);
+        v.push([m.gaps[0].flat, m.gaps[0].deep, m.gaps[1].flat, m.gaps[1].deep, m.fist]);
+      }
+      const q = poseHand({ fist: 0, pinch, others });
+      const real = Math.hypot(q[4].x - q[8].x, q[4].y - q[8].y, q[4].z - q[8].z);
+      const stat = v[0]?.map((_, k) => { const c = v.map((r) => r[k]), m = c.reduce((x, y) => x + y, 0) / c.length; return `${m.toFixed(2)}±${Math.sqrt(c.reduce((x, y) => x + (y - m) ** 2, 0) / c.length).toFixed(3)}`; });
+      rows.push(`others ${others} pinch ${pinch} real ${real.toFixed(2)} n${v.length}: index flat ${stat?.[0]} deep ${stat?.[1]} | middle flat ${stat?.[2]} deep ${stat?.[3]} | fist ${stat?.[4]}`);
+    }
+  }
+  p.close();
+  return rows;
+}
+
 async function speed(thread: 'worker' | 'page', delegate: Delegate) {
   Object.assign(cam.pose, { ...POSES.open, light: 1, noise: 0.01, x: 0.5, y: 0.5, roll: 0 });
   const tr = new Tracker();
@@ -84,5 +114,5 @@ async function speed(thread: 'worker' | 'page', delegate: Delegate) {
   return r;
 }
 
-Object.assign(window, { bench: { cam, accuracy, speed, HandProcessor, measureHand } });
+Object.assign(window, { bench: { cam, accuracy, openings, speed, HandProcessor, measureHand } });
 log('ready');

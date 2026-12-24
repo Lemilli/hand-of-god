@@ -5,7 +5,12 @@ export interface HandMetrics {
   size: number;
   /** Thumb-to-finger gap in palm lengths. About 0.2 touching, above 0.9 open. */
   pinchGap: number;
-  /** 0 straight fingers, 1 fist. The index finger must be curled too, so a pinch never counts. */
+  /** The same gap for index and middle finger, seen in the picture (flat) and in 3D (deep). */
+  gaps: { flat: number; deep: number }[];
+  /**
+   * 0 straight fingers, 1 the whole hand is closed. The index finger decides: in a pinch it stays
+   * half straight (curl below 0.6) even when the other three fingers are folded.
+   */
   fist: number;
   /** Curl of index, middle, ring, pinky, 0..1. */
   curls: number[];
@@ -25,9 +30,11 @@ export function measureHand(f: HandFrame): HandMetrics {
   const worldPalm = Math.max(dist3(world[0], world[9]), dist3(world[5], world[17]) * 1.2, 1e-4);
 
   // Half from the image (precise), half from 3D (knows when tips only overlap on screen).
-  const gapTo = (tip: number) =>
-    0.5 * d2(lm[THUMB_TIP], lm[tip]) / size + 0.5 * dist3(world[THUMB_TIP], world[tip]) / worldPalm;
-  const pinchGap = Math.min(gapTo(INDEX_TIP), gapTo(MIDDLE_TIP) * 1.08);
+  const gaps = [INDEX_TIP, MIDDLE_TIP].map((tip) => ({
+    flat: d2(lm[THUMB_TIP], lm[tip]) / size, deep: dist3(world[THUMB_TIP], world[tip]) / worldPalm,
+  }));
+  const mixed = gaps.map((g) => 0.5 * g.flat + 0.5 * g.deep);
+  const pinchGap = Math.min(mixed[0], mixed[1] * 1.08);
 
   const curls = FINGERS.map(([mcp, pip, dip, tip]) => {
     const reach = dist3(world[tip], world[WRIST]) / Math.max(1e-4, dist3(world[mcp], world[WRIST]));
@@ -35,12 +42,12 @@ export function measureHand(f: HandFrame): HandMetrics {
     const straight = dist3(world[mcp], world[tip]) / Math.max(1e-4, bones);
     return 0.5 * clamp01((1.7 - reach) / 0.7) + 0.5 * clamp01((0.9 - straight) / 0.45);
   });
-  const fist = Math.min(curls[0] * 1.05, (curls[1] + curls[2] + curls[3]) / 3);
+  const fist = Math.min((curls[0] - 0.4) / 0.5, (curls[1] + curls[2] + curls[3]) / 3);
 
   let px = 0, py = 0;
   for (const i of PALM) { px += lm[i].x; py += lm[i].y; }
   return {
-    size, pinchGap, fist: clamp01(fist), curls,
+    size, pinchGap, gaps, fist: clamp01(fist), curls,
     palm: { x: px / PALM.length, y: py / PALM.length },
     pinchPoint: {
       x: lerp(lm[THUMB_TIP].x, lm[INDEX_TIP].x, 0.5),

@@ -1,0 +1,103 @@
+import type { Game } from '../game/game.ts';
+import { DEFAULT_THRESHOLDS, type GestureEvent, type HandEngine, type HandState, type Thresholds } from '../input/gestures.ts';
+import { $ } from './dom.ts';
+
+type Tuned = Pick<Thresholds, 'release' | 'fistStart' | 'punch'>;
+const KEY = 'hand-of-god.tuning';
+
+const SLIDERS: { key: keyof Tuned; meter: 'letGo' | 'closed' | 'punch'; name: string; low: string; high: string; min: number; max: number }[] = [
+  { key: 'release', meter: 'letGo', name: '🤏 Let go', low: 'fingers barely part', high: 'wide open', min: 0.06, max: 0.3 },
+  { key: 'fistStart', meter: 'closed', name: '✊ Grab all', low: 'half closed hand', high: 'tight fist', min: 0.35, max: 0.8 },
+  { key: 'punch', meter: 'punch', name: '👊 Punch', low: 'light swing', high: 'strong swing', min: 0.5, max: 1.8 },
+];
+
+/** What the player set by hand. It wins over the calibration and is remembered on this device. */
+export function loadTuning(): Partial<Tuned> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, unknown>;
+    return Object.fromEntries(SLIDERS.filter((s) => typeof raw[s.key] === 'number' && (raw[s.key] as number) >= s.min && (raw[s.key] as number) <= s.max).map((s) => [s.key, raw[s.key]]));
+  } catch { return {}; }
+}
+
+const NAMES: Partial<Record<GestureEvent['type'], string>> = {
+  pinchStart: '🤏 pinch', pinchEnd: '🤏 let go', fistStart: '✊ grab all', fistEnd: '✊ let go', punch: '👊 punch', lost: '👀 hand lost',
+};
+
+/** Endless practice with live meters: how close each gesture is, and how easy it should be. */
+export class Playground {
+  private tuned = loadTuning();
+  private peaks = { letGo: 0, closed: 0, punch: 0 };
+  private log: string[] = [];
+  private spawnIn = 0;
+  private game: Game;
+  private engine: HandEngine;
+
+  constructor(game: Game, engine: HandEngine, camera: boolean) {
+    this.game = game;
+    this.engine = engine;
+    const rows = $('playRows');
+    rows.replaceChildren();
+    rows.hidden = !camera;
+    $('playText').textContent = camera ? 'A gesture happens when its bar reaches the line. Move a slider to make it easier or harder.'
+      : 'Imps keep coming, houses are safe. The gesture sliders need the camera.';
+    $('playLog').textContent = '';
+    for (const s of SLIDERS) {
+      const row = document.createElement('label'), head = document.createElement('b'), bar = document.createElement('div'), fill = document.createElement('i');
+      const range = document.createElement('input'), ends = document.createElement('small');
+      head.textContent = s.name;
+      bar.className = 'gauge'; fill.id = `gauge-${s.meter}`; bar.append(fill);
+      range.type = 'range'; range.min = String(s.min); range.max = String(s.max); range.step = '0.01';
+      range.value = String(engine.thresholds[s.key]);
+      range.oninput = () => this.tune(s.key, Number(range.value));
+      ends.textContent = `${s.low}  ↔  ${s.high}`;
+      row.append(head, bar, range, ends);
+      rows.append(row);
+    }
+    $('playReset').hidden = !camera;
+    $('playReset').onclick = () => {
+      this.tuned = {};
+      try { localStorage.removeItem(KEY); } catch { /* private mode */ }
+      for (const s of SLIDERS) engine.thresholds[s.key] = DEFAULT_THRESHOLDS[s.key];
+      rows.querySelectorAll('input').forEach((i, n) => { i.value = String(DEFAULT_THRESHOLDS[SLIDERS[n].key]); });
+    };
+  }
+
+  private tune(key: keyof Tuned, v: number) {
+    this.engine.thresholds[key] = this.tuned[key] = v;
+    try { localStorage.setItem(KEY, JSON.stringify(this.tuned)); } catch { /* private mode */ }
+  }
+
+  events(list: GestureEvent[]) {
+    for (const e of list) {
+      const name = NAMES[e.type];
+      if (!name) continue;
+      const speed = Math.hypot(e.vx, e.vy);
+      const extra = e.type === 'punch' && e.way ? (e.way === 'down' ? ', down' : ', at the camera')
+        : e.type === 'pinchEnd' || e.type === 'fistEnd' ? `${speed > 0.35 ? `, throw ${speed.toFixed(1)}` : ', drop'}${e.byLoss ? ' (hand lost)' : ''}` : '';
+      this.log.unshift(name + extra);
+    }
+    this.log.length = Math.min(this.log.length, 5);
+    if (list.length) $('playLog').textContent = this.log.join('\n');
+  }
+
+  update(dt: number, s: HandState) {
+    const now = s.present ? this.engine.meters : { letGo: 0, closed: 0, punch: 0 };
+    for (const { meter } of SLIDERS) {
+      // Fast peaks stay visible for a moment, otherwise a punch cannot be read.
+      this.peaks[meter] = Math.max(now[meter], this.peaks[meter] - dt * 1.6);
+      const el = document.getElementById(`gauge-${meter}`);
+      if (!el) continue;
+      el.style.width = `${Math.min(100, Math.max(0, this.peaks[meter]) * 70)}%`;
+      el.className = this.peaks[meter] >= 1 ? 'on' : '';
+    }
+    const g = this.game, foes = g.creatures.filter((c) => c.enemy && c.state !== 'drown' && c.state !== 'flat');
+    this.spawnIn -= dt;
+    if (foes.length < 9 && this.spawnIn <= 0) {
+      this.spawnIn = 0.5;
+      const a = Math.random() * 6.28, r = 3 + Math.random() * 3.5, x = Math.cos(a) * r, z = Math.sin(a) * r + 0.6;
+      const kind = !foes.some((c) => c.kind === 'brute') ? 'brute' : Math.random() < 0.25 ? 'runner' : 'grunt';
+      g.add(kind, x, z);
+      g.fx.dust(x, z, 0.2, 12, 1);
+    }
+  }
+}

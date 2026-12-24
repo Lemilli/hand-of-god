@@ -1,10 +1,11 @@
 import { type Gesture, type GestureEvent, type HandState, velocity } from './gestures.ts';
 
-const TAP_MS = 220, TAP_PX = 14;
+const TAP_MS = 220, TAP_PX = 14, HOLD_ALL_MS = 150;
 
 /**
  * Mouse and touch, reported with the same events as the camera hand.
- * Press and drag is a pinch. A quick tap, right click, Space or the Smash button is a fist.
+ * Press and drag is a pinch. Holding the right button, or a second finger, closes the whole hand.
+ * A quick tap, a quick right click, Space or the Smash button is a punch.
  */
 export class PointerInput {
   events: GestureEvent[] = [];
@@ -17,7 +18,7 @@ export class PointerInput {
   private present = false;
   private gesture: Gesture = 'open';
   private history: { t: number; x: number; y: number }[] = [];
-  private down: { id: number; t: number; px: number; py: number; moved: boolean } | null = null;
+  private down: { id: number; t: number; px: number; py: number; moved: boolean; all: boolean } | null = null;
   private fistUntil = 0;
   private off = new AbortController();
 
@@ -53,20 +54,23 @@ export class PointerInput {
   }
 
   private press(e: PointerEvent) {
-    // A second finger smashes without letting go of the first.
-    if (this.down) { if (this.gesture !== 'pinch') this.smash(); return; }
+    if (this.down) { this.closeHand(); return; }
     this.history = [];
     this.place(e);
-    if (e.button === 2) { this.smash(); return; }
-    if (e.button !== 0) return;
-    this.down = { id: e.pointerId, t: performance.now(), px: e.clientX, py: e.clientY, moved: false };
-    if (this.canGrab(this.x, this.y)) { this.gesture = 'pinch'; this.emit('pinchStart'); }
+    if (e.button !== 0 && e.button !== 2) return;
+    this.down = { id: e.pointerId, t: performance.now(), px: e.clientX, py: e.clientY, moved: false, all: e.button === 2 };
+    if (!this.down.all && this.canGrab(this.x, this.y)) { this.gesture = 'pinch'; this.emit('pinchStart'); }
   }
 
   private release(e: PointerEvent) {
     if (!this.down || e.pointerId !== this.down.id) return;
     const tap = performance.now() - this.down.t < TAP_MS && !this.down.moved && e.type === 'pointerup';
     this.down = null;
+    if (this.gesture === 'fist' && !this.fistUntil) {
+      this.gesture = 'open';
+      this.emit('fistEnd', velocity(this.history, performance.now(), 130));
+      return;
+    }
     if (this.gesture === 'pinch') {
       this.gesture = 'open';
       if (tap) this.emit('pinchCancel');
@@ -75,15 +79,24 @@ export class PointerInput {
     if (tap) this.smash();
   }
 
+  private closeHand() {
+    if (this.gesture === 'fist') return;
+    this.gesture = 'fist';
+    this.fistUntil = 0;
+    this.emit('fistStart');
+  }
+
   smash() {
     if (this.gesture === 'pinch') return;
     this.gesture = 'fist';
     this.fistUntil = performance.now() + 260;
-    this.emit('fistStart');
+    this.emit('punch');
   }
 
   sample(t: number): HandState {
-    if (this.gesture === 'fist' && t > this.fistUntil) { this.gesture = 'open'; this.emit('fistEnd'); }
+    if (this.down?.all && this.gesture !== 'fist' && (this.down.moved || t - this.down.t > HOLD_ALL_MS)) this.closeHand();
+    // After a punch the hand opens by itself.
+    if (this.gesture === 'fist' && this.fistUntil && t > this.fistUntil) { this.gesture = 'open'; this.fistUntil = 0; }
     const v = velocity(this.history, t, 90);
     return {
       present: this.present, gesture: this.present ? this.gesture : 'none', x: this.x, y: this.y,

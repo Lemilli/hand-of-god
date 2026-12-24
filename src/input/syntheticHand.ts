@@ -7,6 +7,8 @@ export interface HandPose {
   pinch: number;
   /** Small finger spread, 0..1. */
   spread?: number;
+  /** Extra curl of middle, ring and pinky: many people fold them while pinching. */
+  others?: number;
 }
 
 const MCP: Pt[] = [
@@ -23,10 +25,10 @@ const mix = (a: Pt, b: Pt, k: number): Pt => ({ x: lerp(a.x, b.x, k), y: lerp(a.
  * 21 landmarks of a right hand with the palm to the camera, as an unmirrored camera sees it.
  * Units are palm lengths, wrist at the origin, y down. Used by the mouse hand and by the tests.
  */
-export function poseHand({ fist, pinch, spread = 0.5 }: HandPose): Pt[] {
+export function poseHand({ fist, pinch, spread = 0.5, others = 0 }: HandPose): Pt[] {
   const out: Pt[] = [{ x: 0, y: 0, z: 0 }];
   const fingers = MCP.map((mcp, i) => {
-    const curl = Math.max(fist, i === 0 ? pinch * 0.5 : pinch * (0.22 + i * 0.05), 0.06);
+    const curl = Math.max(fist, i === 0 ? pinch * 0.5 : pinch * (0.22 + i * 0.05), i === 0 ? 0 : others, 0.06);
     const splay = SPLAY[i] * (0.5 + spread) * (1 - fist * 0.8);
     const dx = Math.sin(splay), dy = -Math.cos(splay);
     const bends = [80, 100, 65].map((a) => (a * Math.PI) / 180 * curl);

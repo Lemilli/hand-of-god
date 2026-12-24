@@ -6,7 +6,7 @@ import type { HandEngine, HandState } from '../input/gestures.ts';
 
 export type InputMode = 'camera' | 'mouse' | 'touch';
 
-interface Step { id: 'palm' | 'job' | 'throw' | 'smash'; icon: string; title: Record<InputMode, string>; text: Record<InputMode, string> }
+interface Step { id: 'palm' | 'job' | 'throw' | 'bunch' | 'smash'; icon: string; title: Record<InputMode, string>; text: Record<InputMode, string> }
 
 const same = (t: string) => ({ camera: t, mouse: t, touch: t });
 
@@ -16,11 +16,13 @@ export const STEPS: Step[] = [
     text: { camera: 'Carry them to the tower and open your fingers.', mouse: 'Hold the button, carry them to the tower, let go.', touch: 'Hold your finger, carry them to the tower, let go.' } },
   { id: 'throw', icon: '🌊', title: { camera: 'Pinch the imp and fling it', mouse: 'Drag the imp and fling it', touch: 'Drag the imp and fling it' },
     text: { camera: 'Swing your hand and open your fingers. Into the sea!', mouse: 'Let go while the mouse is moving. Into the sea!', touch: 'Let go while your finger is moving. Into the sea!' } },
-  { id: 'smash', icon: '✊', title: { camera: 'Make a fist to smash', mouse: 'Right click to smash', touch: 'Tap to smash' },
-    text: { camera: 'Hold your open hand over them, then close it.', mouse: 'Or a quick click, or Space. The fist falls on the ring.', touch: 'Tap the imps, or use the red button.' } },
+  { id: 'bunch', icon: '🫳', title: { camera: 'Close your whole hand: grab them all', mouse: 'Hold the right button: grab them all', touch: 'Drag with two fingers: grab them all' },
+    text: { camera: 'It takes everyone in the big circle. Swing and open to throw.', mouse: 'It takes everyone in the big circle. Let go while moving.', touch: 'It takes everyone in the big circle. Let go while moving.' } },
+  { id: 'smash', icon: '👊', title: { camera: 'Make a fist and punch', mouse: 'Quick right click to smash', touch: 'Tap to smash' },
+    text: { camera: 'Swing the fist down fast, or push it at the camera.', mouse: 'Or a quick click, or Space. The fist falls on the ring.', touch: 'Tap the imps, or use the red button.' } },
 ];
 
-/** Four short lessons, one gesture each. With a camera they also tune the gesture thresholds. */
+/** Short lessons, one gesture each. With a camera they also tune the gesture thresholds. */
 export class Tutorial {
   index = -1;
   progress = 0;
@@ -36,14 +38,16 @@ export class Tutorial {
   private closedGap = 1;
   private fistPeak = 0;
   private actors: Creature[] = [];
+  private hadBunch = false;
   private lastFrameT = 0;
   private game: Game;
   private engine: HandEngine | null;
 
-  constructor(game: Game, engine: HandEngine | null) {
+  /** @param only just these steps, for example only the calibration before the playground */
+  constructor(game: Game, engine: HandEngine | null, only?: Step['id'][]) {
     this.game = game;
     this.engine = engine;
-    this.steps = STEPS.filter((s) => engine || s.id !== 'palm');
+    this.steps = STEPS.filter((s) => (engine || s.id !== 'palm') && (!only || only.includes(s.id)));
     this.next();
   }
 
@@ -62,6 +66,7 @@ export class Tutorial {
     const g = this.game;
     if (id === 'job' && !g.creatures.some((c) => c.kind === 'villager' && c.state === 'walk')) g.add('villager', -1, 4.4);
     if (id === 'throw') this.actors = [g.add('grunt', 3.2, 4.6)];
+    if (id === 'bunch') this.actors = [g.add('grunt', -0.9, 5.2), g.add('grunt', 0.1, 5.8), g.add('grunt', -1.3, 6.2), g.add('runner', -0.2, 6.7)];
     if (id === 'smash') this.actors = [g.add('grunt', -1, 5.1), g.add('grunt', -0.1, 5.7), g.add('grunt', -1.4, 6)];
     for (const c of this.actors) { c.heading = 0; g.fx.dust(c.pos.x, c.pos.z, 0.2, 14, 1); }
   }
@@ -69,6 +74,8 @@ export class Tutorial {
   news(n: GameNews) {
     const id = this.step?.id;
     if (this.wait > 0) return;
+    if (n.type === 'bunch' && n.count > 1) this.hadBunch = true;
+    if (id === 'bunch' && this.hadBunch && (n.type === 'splash' || n.type === 'squash') && n.enemy) { this.pass(); return; }
     if ((id === 'job' && n.type === 'guard') || (id === 'throw' && (n.type === 'splash' || n.type === 'squash') && n.enemy) || (id === 'smash' && n.type === 'squash')) this.pass();
   }
 
@@ -95,13 +102,16 @@ export class Tutorial {
       } else if (s.gesture === 'pinch') this.closedGap = Math.min(this.closedGap, m.pinchGap);
       else if (s.gesture === 'fist') this.fistPeak = Math.max(this.fistPeak, m.fist);
     }
-    if (id === 'job') this.progress = this.game.heldOne?.kind === 'villager' ? 0.55 : 0;
+    if (id === 'job') this.progress = this.game.held[0]?.kind === 'villager' ? 0.55 : 0;
     if (id === 'throw') {
-      this.progress = this.game.heldOne?.enemy ? 0.55 : 0;
+      this.progress = this.game.held[0]?.enemy ? 0.55 : 0;
       // The imp may wander out of play, always keep one to throw.
       if (!this.game.creatures.some((c) => c.enemy && c.state !== 'drown' && c.state !== 'flat')) this.setScene('throw');
     }
-    if (id === 'smash' && !this.game.creatures.some((c) => c.enemy && c.state !== 'drown' && c.state !== 'flat')) this.setScene('smash');
+    if (id === 'bunch') this.progress = this.game.held.length > 1 ? 0.55 : 0;
+    // One leftover is not a bunch.
+    const left = this.game.creatures.filter((c) => c.enemy && c.state !== 'drown' && c.state !== 'flat').length;
+    if ((id === 'smash' && !left) || (id === 'bunch' && left < 2 && !this.game.held.length)) this.setScene(id);
   }
 
   /** Where the lesson wants the player to look, on the ground. */
@@ -109,19 +119,19 @@ export class Tutorial {
     const id = this.step?.id, g = this.game;
     if (this.wait > 0) return null;
     if (id === 'job') {
-      if (g.heldOne) return { x: TOWER.x, y: TOWER.top + 1, z: TOWER.z };
+      if (g.held.length) return { x: TOWER.x, y: TOWER.top + 1, z: TOWER.z };
       const v = g.creatures.filter((c) => c.kind === 'villager' && c.grabbable).sort((a, b) => Math.hypot(a.pos.x, a.pos.z - 3) - Math.hypot(b.pos.x, b.pos.z - 3))[0];
       return v ? { x: v.pos.x, y: v.pos.y + 1.2, z: v.pos.z } : null;
     }
-    if (id === 'throw' || id === 'smash') {
+    if (id === 'throw' || id === 'bunch' || id === 'smash') {
       const c = this.actors.find((a) => a.grabbable && a.state !== 'gone');
-      return c && !g.heldOne ? { x: c.pos.x, y: c.pos.y + 1.3, z: c.pos.z } : null;
+      return c && !g.held.length ? { x: c.pos.x, y: c.pos.y + 1.3, z: c.pos.z } : null;
     }
     return null;
   }
 
   private finish() {
     this.done = true;
-    if (this.engine && this.closedGap < 1 && this.fistPeak > 0) this.engine.thresholds = personalThresholds(this.openGap, this.closedGap, this.fistPeak);
+    if (this.engine && this.closedGap < 1 && this.fistPeak > 0) Object.assign(this.engine.thresholds, personalThresholds(this.openGap, this.closedGap, this.fistPeak));
   }
 }

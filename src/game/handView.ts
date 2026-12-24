@@ -11,6 +11,8 @@ import { ball, merge, piece } from './shapes.ts';
 const PALM = 2.05;
 export const SLAM_FALL = 0.1;
 const SLAM_TOTAL = 0.42;
+/** Circle on the ground for the whole-hand grab. */
+export const GRAB_RADIUS = 2.3;
 
 export type HandLook = 'photo' | 'clay';
 
@@ -32,6 +34,8 @@ export class HandView {
   private shadowPivot = new THREE.Group();
   private marker: THREE.Mesh;
   private dot: THREE.Mesh;
+  /** The circle of the whole-hand grab. */
+  private zone: THREE.Mesh;
   private pts: Pt[] | null = null;
   private pose = { fist: 0, pinch: 0 };
   private size = 0;
@@ -58,8 +62,10 @@ export class HandView {
     this.shadowPivot.add(this.model.shadow);
     this.marker = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.86, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false, toneMapped: false }));
     this.dot = new THREE.Mesh(new THREE.CircleGeometry(0.13, 20).rotateX(-Math.PI / 2), this.marker.material as THREE.Material);
-    this.marker.renderOrder = this.dot.renderOrder = 6;
-    world.add(this.shadowPivot, this.marker, this.dot);
+    this.zone = new THREE.Mesh(new THREE.RingGeometry(0.965, 1, 72).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3, depthTest: false, depthWrite: false, toneMapped: false }));
+    this.zone.scale.setScalar(GRAB_RADIUS);
+    this.marker.renderOrder = this.dot.renderOrder = this.zone.renderOrder = 6;
+    world.add(this.shadowPivot, this.marker, this.dot, this.zone);
   }
 
   setPhoto(b: ImageBitmap) { this.photo.setImage(b); this.hasPhoto = true; }
@@ -73,7 +79,7 @@ export class HandView {
    * @param ground the point right below
    * @param active a creature is close enough to be picked up
    */
-  update(dt: number, s: HandState, mirror: boolean, crop: Crop | null, camera: THREE.Camera, grip: THREE.Vector3, ground: THREE.Vector3, active: boolean) {
+  update(dt: number, s: HandState, mirror: boolean, crop: Crop | null, camera: THREE.Camera, grip: THREE.Vector3, ground: THREE.Vector3, active: boolean, held = 0) {
     this.slamAge += dt;
     this.fade += ((s.present && s.lostFor < 700 ? 1 : 0) - this.fade) * Math.min(1, dt * 12);
     const slamming = this.slamAge < SLAM_TOTAL;
@@ -93,9 +99,10 @@ export class HandView {
       this.size = this.size ? this.size + (m.size - this.size) * Math.min(1, dt * 8) : m.size;
       const kx = ((mirror ? -1 : 1) * f.aspect) / this.size, ky = -1 / this.size;
       const raw = f.lm.map((p) => ({ x: (p.x - o.x) * kx, y: (p.y - o.y) * ky, z: (-p.z * f.aspect) / this.size }));
-      const pinching = s.gesture === 'pinch', ease = Math.min(1, dt * 14);
-      this.slide.x += ((pinching ? -(raw[4].x + raw[8].x) / 2 : 0) - this.slide.x) * ease;
-      this.slide.y += ((pinching ? -(raw[4].y + raw[8].y) / 2 : 0) - this.slide.y) * ease;
+      // Closed fingertips for a pinch, the middle of the fist for a whole-hand grab.
+      const ease = Math.min(1, dt * 14), [i, j] = s.gesture === 'fist' ? [9, 0] : [4, 8], on = s.gesture === 'pinch' || s.gesture === 'fist';
+      this.slide.x += ((on ? -(raw[i].x + raw[j].x) / 2 : 0) - this.slide.x) * ease;
+      this.slide.y += ((on ? -(raw[i].y + raw[j].y) / 2 : 0) - this.slide.y) * ease;
       for (const p of raw) { p.x += this.slide.x; p.y += this.slide.y; }
       if (crop) this.photo.update(raw, [(crop.x - o.x) * kx + this.slide.x, (crop.y - o.y) * ky + this.slide.y, crop.w * kx, crop.h / this.size]);
       const tip = (raw[4].z + raw[8].z) / 2;
@@ -142,9 +149,15 @@ export class HandView {
     this.shadowPivot.scale.set(PALM * 0.8, PALM * 0.8, 0.0001);
     const pulse = active ? 1.12 + Math.sin(performance.now() * 0.012) * 0.07 : 1;
     this.marker.position.set(gx, ground.y + 0.06, gz);
-    this.marker.scale.setScalar(s.gesture === 'pinch' ? 0.7 : pulse);
+    this.marker.scale.setScalar(s.gesture === 'pinch' ? 0.7 : held > 1 ? 1.3 : pulse);
     this.dot.position.copy(this.marker.position);
-    (this.marker.material as THREE.MeshBasicMaterial).color.set(active || s.gesture === 'pinch' ? 0xffd94a : 0xffffff);
+    // Brighter while the hand closes, so it is clear who will be taken.
+    const closing = s.metrics ? THREE.MathUtils.clamp(s.metrics.fist / 0.5, 0, 1) : s.gesture === 'fist' ? 1 : 0;
+    this.zone.visible = this.marker.visible && !held && !slamming;
+    this.zone.position.copy(this.marker.position);
+    (this.zone.material as THREE.MeshBasicMaterial).opacity = 0.28 + closing * 0.6;
+    (this.zone.material as THREE.MeshBasicMaterial).color.set(closing > 0.5 ? 0xffd94a : 0xffffff);
+    (this.marker.material as THREE.MeshBasicMaterial).color.set(active || held ? 0xffd94a : 0xffffff);
   }
 
   reset() { this.pts = null; this.size = 0; }

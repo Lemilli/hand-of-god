@@ -35,6 +35,7 @@ We found no browser god game played with a webcam hand. That does not prove ther
 ### Gestures
 
 - **Open palm as a shield from meteors.** Left out on purpose until pinch and fist are proven on real cameras. The engine already reports an open palm.
+- Slap with an open hand: same swing as the punch, flat palm. Wider and weaker, or blows enemies away. Asked for by the first player.
 - Flick a finger to shoot one imp. Rub the palm to put out a fire. Wave to make wind for boats.
 - Only add a gesture if it is big, obvious and cannot be confused with a pinch or a fist.
 
