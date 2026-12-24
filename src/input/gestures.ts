@@ -41,6 +41,8 @@ export interface Calibration {
   size: number;
   /** Comfortable centre of the hand in the camera image, 0..1, not mirrored. */
   cx: number; cy: number;
+  /** From the palm centre to the cursor point in the image, 0..1: the thumb side is not the middle. */
+  ox: number; oy: number;
 }
 
 /** Part of the camera image that maps to the whole game screen. */
@@ -54,13 +56,13 @@ export interface Reach { x0: number; x1: number; y0: number; y1: number }
  */
 export function reachBox(cal: Calibration, aspect: number): Reach {
   const s = clamp(cal.size, 0.06, 0.34);
-  const mx = Math.min(0.24, (0.6 * s) / aspect + 0.02);
-  const top = Math.min(0.2, 0.35 * s + 0.02);
-  const bottom = Math.min(0.42, 1.15 * s + 0.02);
-  const w = Math.min(1 - 2 * mx, Math.max(0.34, (5.5 * s) / aspect));
+  // Where the palm centre may go, then the same range for the cursor point.
+  const side = Math.min(0.24, (0.6 * s) / aspect + 0.02);
+  const top = Math.min(0.3, 0.85 * s + 0.02), bottom = Math.min(0.24, 0.65 * s + 0.02);
+  const w = Math.min(1 - 2 * side, Math.max(0.34, (5.5 * s) / aspect));
   const h = Math.min(1 - top - bottom, Math.max(0.3, 3.8 * s));
-  const x0 = clamp(cal.cx - w / 2, mx, 1 - mx - w);
-  const y0 = clamp(cal.cy - h / 2, top, 1 - bottom - h);
+  const x0 = clamp(cal.cx - w / 2, side + cal.ox, 1 - side + cal.ox - w);
+  const y0 = clamp(cal.cy - h / 2, top + cal.oy, 1 - bottom + cal.oy - h);
   return { x0, x1: x0 + w, y0, y1: y0 + h };
 }
 
@@ -242,7 +244,8 @@ export class HandEngine {
       this.offset = { x: lerp(this.offset.x, want.x, k), y: lerp(this.offset.y, want.y, k) };
     }
     this.autoSize = this.autoSize ? lerp(this.autoSize, m.size, 0.02) : m.size;
-    const cal = this.calibration ?? { size: this.autoSize, cx: 0.5, cy: 0.45 };
+    const ox = (this.offset.x * this.autoSize) / f.aspect, oy = this.offset.y * this.autoSize;
+    const cal = this.calibration ?? { size: this.autoSize, cx: 0.5 + ox, cy: 0.5 + oy, ox, oy };
     const box = reachBox(cal, f.aspect);
     const ix = m.palm.x + (this.offset.x * m.size) / f.aspect;
     const iy = m.palm.y + this.offset.y * m.size;

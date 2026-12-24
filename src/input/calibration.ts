@@ -29,6 +29,8 @@ export class PalmCalibrator {
       size: median(this.samples.map((s) => s.size)),
       cx: median(this.samples.map((s) => s.pinchPoint.x)),
       cy: median(this.samples.map((s) => s.pinchPoint.y)),
+      ox: median(this.samples.map((s) => s.pinchPoint.x - s.palm.x)),
+      oy: median(this.samples.map((s) => s.pinchPoint.y - s.palm.y)),
     };
   }
 

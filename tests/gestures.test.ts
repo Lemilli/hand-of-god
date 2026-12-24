@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PalmCalibrator } from '../src/input/calibration.ts';
 import { DEFAULT_THRESHOLDS, reachBox, TIMING } from '../src/input/gestures.ts';
 import { measureHand } from '../src/input/metrics.ts';
 import { syntheticFrame } from '../src/input/syntheticHand.ts';
@@ -193,16 +194,31 @@ describe('cursor', () => {
     expect(Math.hypot(open.x - pinch.x, open.y - pinch.y)).toBeLessThan(0.05);
   });
 
-  it('reaches the whole screen while the palm stays in the picture', () => {
+  it('reaches every screen edge while the palm stays in the picture, for both hands', () => {
     for (const size of [0.08, 0.15, 0.25, 0.32]) {
       for (const aspect of [4 / 3, 16 / 9, 3 / 4]) {
-        const b = reachBox({ size, cx: 0.5, cy: 0.45 }, aspect);
-        expect(b.x0).toBeGreaterThan(0.02);
-        expect(b.x1).toBeLessThan(0.98);
-        expect(b.x1 - b.x0).toBeGreaterThan(0.3);
-        expect(b.y1 - b.y0).toBeGreaterThan(0.25);
-        // Wrist is about 1.2 palms below the cursor.
-        expect(b.y1 + size).toBeLessThan(1.02);
+        for (const left of [false, true]) {
+          const base = { size, aspect, left };
+          const cal = new PalmCalibrator();
+          let result = null;
+          for (let t = 0; t < 1200 && !result; t += 33) result = cal.add(measureHand(syntheticFrame({ t, fist: 0, pinch: 0, ...base })), t);
+          const box = reachBox(result!, aspect);
+          // Palm centre when the cursor is exactly at each edge.
+          expect(box.x0 - result!.ox).toBeGreaterThan(0.05);
+          expect(box.x1 - result!.ox).toBeLessThan(0.95);
+          expect(box.y0 - result!.oy).toBeGreaterThan(0.05);
+          expect(box.y1 - result!.oy).toBeLessThan(0.95);
+          expect(box.x1 - box.x0).toBeGreaterThan(0.3);
+          expect(box.y1 - box.y0).toBeGreaterThan(0.29);
+          for (const [x, y, sx, sy] of [[0.05, 0.5, 1, null], [0.95, 0.5, 0, null], [0.5, 0.04, null, 0], [0.5, 0.96, null, 1]] as const) {
+            const p = new Player(base);
+            p.engine.calibration = result;
+            p.hold({}, 200).move({}, { x, y }, 600).hold({ x, y }, 200);
+            const s = p.engine.sample(p.t);
+            if (sx !== null) expect(Math.abs(s.x - sx)).toBeLessThan(0.1);
+            if (sy !== null) expect(Math.abs(s.y - sy)).toBeLessThan(0.1);
+          }
+        }
       }
     }
   });
