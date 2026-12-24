@@ -12,6 +12,8 @@ export interface HandMetrics {
    * half straight (curl below 0.6) even when the other three fingers are folded.
    */
   fist: number;
+  /** How far the fingertips are drawn in, all four together. Not limited, so it shows the first small bend. */
+  bend: number;
   /** Curl of index, middle, ring, pinky, 0..1. */
   curls: number[];
   /** Palm centre in image coordinates, 0..1, not mirrored. */
@@ -36,8 +38,10 @@ export function measureHand(f: HandFrame): HandMetrics {
   const mixed = gaps.map((g) => 0.5 * g.flat + 0.5 * g.deep);
   const pinchGap = Math.min(mixed[0], mixed[1] * 1.08);
 
+  let bend = 0;
   const curls = FINGERS.map(([mcp, pip, dip, tip]) => {
     const reach = dist3(world[tip], world[WRIST]) / Math.max(1e-4, dist3(world[mcp], world[WRIST]));
+    bend += (1.9 - reach) / 4;
     const bones = dist3(world[mcp], world[pip]) + dist3(world[pip], world[dip]) + dist3(world[dip], world[tip]);
     const straight = dist3(world[mcp], world[tip]) / Math.max(1e-4, bones);
     return 0.5 * clamp01((1.7 - reach) / 0.7) + 0.5 * clamp01((0.9 - straight) / 0.45);
@@ -47,7 +51,7 @@ export function measureHand(f: HandFrame): HandMetrics {
   let px = 0, py = 0;
   for (const i of PALM) { px += lm[i].x; py += lm[i].y; }
   return {
-    size, pinchGap, gaps, fist: clamp01(fist), curls,
+    size, pinchGap, gaps, fist: clamp01(fist), curls, bend,
     palm: { x: px / PALM.length, y: py / PALM.length },
     pinchPoint: {
       x: lerp(lm[THUMB_TIP].x, lm[INDEX_TIP].x, 0.5),

@@ -92,6 +92,7 @@ interface Sample {
   t: number; x: number; y: number;
   /** Palm centre and size in the picture, for punches. Units are picture heights. */
   px?: number; py?: number; size?: number;
+  bend?: number;
 }
 
 export interface HandState {
@@ -140,6 +141,10 @@ export class HandEngine {
   private grip = { finger: 0, flat: 0, deep: 0, flat0: 0, deep0: 0 };
   /** Widest gap since the last pinch: fingers must close again before the next one. */
   private wide = 1;
+  /** Gap of the last pinch while it held. Coming back to it is a new pinch. */
+  private shut = 0;
+  /** Gap averaged over a few frames, for that comparison. */
+  private calmGap = 1;
   private tightest = 0;
   private fistSince = 0;
   private swing: { way: 'down' | 'camera'; x: number; y: number; peak: number; firedAt: number } | null = null;
@@ -174,13 +179,14 @@ export class HandEngine {
       this.fx.reset(); this.fy.reset(); this.history = [];
       this.pendingSince = {};
       this.state = 'relaxed';
-      this.wide = 1;
+      this.wide = this.calmGap = 1;
+      this.shut = 0;
       this.swing = null;
     }
     this.frame = frame;
     this.metrics = m;
     this.lastSeen = t;
-    this.history.push({ t, x: raw.x, y: raw.y, px: m.palm.x * frame.aspect, py: m.palm.y, size: m.size });
+    this.history.push({ t, x: raw.x, y: raw.y, px: m.palm.x * frame.aspect, py: m.palm.y, size: m.size, bend: m.bend });
     while (this.history.length > 40) this.history.shift();
     this.x = this.fx.next(raw.x, t);
     this.y = this.fy.next(raw.y, t);
@@ -229,7 +235,8 @@ export class HandEngine {
       if (held('unfist', opened > th.fistRelease, opened > th.fistRelease * 1.7)) {
         this.fistEndedAt = t;
         this.state = 'relaxed';
-        this.wide = m.pinchGap;
+        this.wide = this.calmGap = m.pinchGap;
+        this.shut = 0;
         this.swing = null;
         this.emit('fistEnd', throwV());
         return;
@@ -246,9 +253,11 @@ export class HandEngine {
       if (fistNow) { this.startFist(t); return; }
       const rise = this.gripRise(m, t);
       this.meters.letGo = rise / th.release;
-      if (held('release', rise > th.release, rise > th.release * 2.5)) {
+      // On the way to a fist the fingertips slide apart too. That is closing, not letting go.
+      const closing = m.bend - this.bendBefore(t, 170) > 0.05;
+      if (held('release', rise > th.release && !closing, rise > th.release * 2.5)) {
         this.state = 'relaxed';
-        this.wide = m.pinchGap;
+        this.wide = this.calmGap = m.pinchGap;
         this.pendingSince = {};
         this.emit('pinchEnd', throwV());
       }
@@ -256,14 +265,16 @@ export class HandEngine {
     }
 
     if (fistNow) { this.startFist(t); return; }
-    const closing = m.pinchGap < this.wide - 0.09;
-    this.wide = Math.max(m.pinchGap, this.wide - 0.004);
+    this.calmGap += (m.pinchGap - this.calmGap) * 0.4;
+    const closing = m.pinchGap < this.wide - 0.09 || this.calmGap < this.shut + 0.04;
+    this.wide = Math.max(this.calmGap, this.wide - 0.004);
     const canPinch = t - this.fistEndedAt > TIMING.afterFistMs && m.fist < th.fistStart && closing;
     if (held('pinch', canPinch && m.pinchGap < th.pinchStart, m.pinchGap < th.pinchStart * 0.75 && m.fist < 0.4)) {
       this.state = 'pinch';
       const finger = m.gaps[1].flat + m.gaps[1].deep < (m.gaps[0].flat + m.gaps[0].deep) * 0.8 ? 1 : 0;
       const { flat, deep } = m.gaps[finger];
       this.grip = { finger, flat, deep, flat0: flat, deep0: deep };
+      this.shut = 0.5 * (flat + deep);
       this.pendingSince = {};
       this.emit('pinchStart');
       return;
@@ -285,7 +296,14 @@ export class HandEngine {
       // Fingers relax a little on a long carry. Follow that slowly, and only a little.
       else g[key] = Math.min(g[floor] + 0.05, g[key] + (v - g[key]) * (1 - Math.exp(-dt / 1500)));
     }
-    return Math.max(now.flat - g.flat, now.deep - g.deep);
+    const rise = Math.max(now.flat - g.flat, now.deep - g.deep);
+    // The grip itself follows the lowest values, this is the average one.
+    if (rise < this.thresholds.release) this.shut += (0.5 * (now.flat + now.deep) - this.shut) * 0.25;
+    return rise;
+  }
+
+  private bendBefore(t: number, ms: number) {
+    return this.history.find((s) => t - s.t <= ms)?.bend ?? 9;
   }
 
   /** Looks for a closed hand swung down or pushed to the camera. */

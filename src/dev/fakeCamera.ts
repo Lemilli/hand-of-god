@@ -10,6 +10,8 @@ export interface FakePose {
   noise: number;
   visible: boolean;
   others?: number;
+  /** Palm leaning to the camera, radians. */
+  tilt?: number;
 }
 
 /**
@@ -54,7 +56,7 @@ export class FakeCamera {
     this.hand.update(poseHand(p).map((q) => ({ x: p.left ? -q.x : q.x, y: -q.y, z: -q.z })));
     this.pivot.visible = p.visible;
     this.pivot.scale.setScalar(p.size);
-    this.pivot.rotation.z = -p.roll;
+    this.pivot.rotation.set(p.tilt ?? 0, 0, -p.roll);
     this.pivot.position.set((p.x - 0.5) * (4 / 3) - Math.sin(p.roll) * 0.75 * p.size, 0.5 - p.y - Math.cos(p.roll) * 0.75 * p.size, 0);
     this.gl.render(this.scene, this.cam);
     c.globalCompositeOperation = 'copy'; c.globalAlpha = 1;

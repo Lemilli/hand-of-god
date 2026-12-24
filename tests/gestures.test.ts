@@ -67,12 +67,43 @@ describe('pinch', () => {
     expect(p.count('pinchStart')).toBe(2);
   });
 
+  it('grabs again right after a small release, even with a shaky picture', () => {
+    let again = 0, whileOpen = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const p = new Player({ noise: 0.04, others: 0.3 });
+      p.random = rng(seed * 17);
+      p.hold({}, 300).hold({ pinch: 1 }, 400).hold({ pinch: 0.75 }, 300);
+      whileOpen += p.count('pinchStart') - 1;
+      p.hold({ pinch: 1 }, 300);
+      if (p.engine.sample(p.t).gesture === 'pinch') again++;
+    }
+    expect(again).toBeGreaterThanOrEqual(58);
+    // A trade: this noise is stronger than measured (0.03), and a missed grab annoys more than a rare extra one.
+    expect(whileOpen).toBeLessThanOrEqual(10);
+  });
+
   it('does not drop anything on a long shaky carry', () => {
     for (let seed = 1; seed <= 20; seed++) {
       const p = new Player({ noise: 0.03 });
       p.random = rng(seed * 97);
       p.hold({}, 200).hold({ pinch: 1 }, 5000);
       expect(p.names()).toEqual(['found', 'pinchStart']);
+    }
+  });
+
+  it('closing the hand through a pinch, at any speed, is one grab and never a let go', () => {
+    const paths = [null, { pinch: 0.9, fist: 0.15 }, { pinch: 0.7, fist: 0.35 }];
+    for (const mid of paths) {
+      for (const ms of [130, 250, 400, 700]) {
+        for (let seed = 1; seed <= 10; seed++) {
+          const p = new Player({ noise: 0.02, others: 0.2 });
+          p.random = rng(seed * 13);
+          p.hold({}, 300);
+          if (mid) p.move({}, mid, ms / 2).move(mid, { pinch: 0, fist: 1 }, ms / 2); else p.move({}, { fist: 1 }, ms);
+          p.hold({ fist: 1 }, 500);
+          expect([p.count('fistStart'), p.count('pinchEnd'), p.count('fistEnd')]).toEqual([1, 0, 0]);
+        }
+      }
     }
   });
 

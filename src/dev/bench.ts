@@ -85,6 +85,54 @@ async function openings(delegate: Delegate, light = 1, noise = 0.01) {
   return rows;
 }
 
+/**
+ * Candidate strikes against ordinary movements, at 30 frames per second.
+ * growth: largest size change in 230 ms. opening: fastest parting of the fingertips, palms per second.
+ */
+async function strikes() {
+  const p = await HandProcessor.create('/', 'GPU');
+  let t = 100;
+  const base = { fist: 0, pinch: 0, others: 0, light: 0.5, noise: 0.03, x: 0.5, y: 0.5, roll: 0, size: 0.18, tilt: 0 };
+  const ease = (k: number) => k * k * (3 - 2 * k);
+  const cases: Record<string, (k: number) => Partial<FakePose>> = {
+    'PUSH open palm': (k) => ({ size: 0.18 + 0.12 * k }),
+    'push, fist': (k) => ({ size: 0.18 + 0.12 * k, fist: 1 }),
+    'swing sideways': (k) => ({ x: 0.3 + 0.4 * k }),
+    'swing down': (k) => ({ y: 0.35 + 0.35 * k }),
+    'tilt the palm': (k) => ({ tilt: 0.7 * k }),
+    'close the hand': (k) => ({ fist: k }),
+    'open the hand': (k) => ({ fist: 1 - k }),
+    'open a pinch': (k) => ({ pinch: 1 - k }),
+  };
+  const rows: string[] = [];
+  for (const [label, f] of Object.entries(cases)) {
+    for (const ms of [60, 130, 200, 300, 500]) {
+      const s: { t: number; size: number; gap: number; curl: number }[] = [];
+      let lost = 0;
+      for (let i = 0; i < 40; i++) {
+        const k = Math.min(1, Math.max(0, (i * 33.3 - 400) / ms));
+        Object.assign(cam.pose, base, f(ease(k)));
+        cam.draw();
+        const bmp = await createImageBitmap(cam.canvas);
+        const r = p.process(bmp, 640, 480, (t += 33.3), false);
+        bmp.close();
+        if (!r.frame) { if (i > 5) lost++; continue; }
+        const m = measureHand(r.frame);
+        if (i > 5) s.push({ t: i * 33.3, size: m.size, gap: m.gaps[0].flat, curl: Math.max(...m.curls) });
+      }
+      let growth = 0, opening = 0, curl = 0;
+      for (const a of s) for (const b of s) {
+        const dt = b.t - a.t;
+        if (dt > 0 && dt <= 235 && Math.log(b.size / a.size) > growth) { growth = Math.log(b.size / a.size); curl = Math.max(a.curl, b.curl); }
+        if (dt > 0 && dt <= 70) opening = Math.max(opening, ((b.gap - a.gap) / dt) * 1000);
+      }
+      rows.push(`${label} ${ms}ms: growth ${growth.toFixed(2)} (curl ${curl.toFixed(2)}), opening ${opening.toFixed(1)}, lost ${lost}`);
+    }
+  }
+  p.close();
+  return rows;
+}
+
 async function speed(thread: 'worker' | 'page', delegate: Delegate) {
   Object.assign(cam.pose, { ...POSES.open, light: 1, noise: 0.01, x: 0.5, y: 0.5, roll: 0 });
   const tr = new Tracker();
@@ -114,5 +162,5 @@ async function speed(thread: 'worker' | 'page', delegate: Delegate) {
   return r;
 }
 
-Object.assign(window, { bench: { cam, accuracy, openings, speed, HandProcessor, measureHand } });
+Object.assign(window, { bench: { cam, accuracy, openings, strikes, speed, HandProcessor, measureHand } });
 log('ready');

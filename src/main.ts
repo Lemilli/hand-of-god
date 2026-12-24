@@ -405,7 +405,8 @@ if (import.meta.env.DEV) {
   Object.assign(window, { god: { game, engine, tracker, pointer, camera, debug, step, startNight, startLesson, get lesson() { return lesson; }, get scene() { return scene; } } });
   const { MouseBot } = await import('./dev/mouseBot.ts');
   const { simulateNight } = await import('./dev/sim.ts');
-  Object.assign(window, { bot: new MouseBot(game, stage), simulateNight });
+  const { pickCheck } = await import('./dev/pickCheck.ts');
+  Object.assign(window, { bot: new MouseBot(game, stage), simulateNight, pickCheck: () => pickCheck(game) });
   // ?fake replaces the webcam with a drawn hand, see src/dev/fakeCamera.ts
   if (new URLSearchParams(location.search).has('fake')) {
     const { FakeCamera } = await import('./dev/fakeCamera.ts');

@@ -32,6 +32,22 @@ We found no browser god game played with a webcam hand. That does not prove ther
 - Hot palm: a held enemy burns after two seconds and explodes when thrown.
 - Second tower, stronger rocks, a net on the shore, a bell that calls villagers home.
 
+### Strike gesture: what was measured
+
+First player's verdict: pinch, let go and grab all feel good, the fist punch does not. It shares the closed hand with grab all, and a downward punch leaves the camera picture.
+
+Measured on the drawn hand at 30 fps (`bench.strikes()`, no motion blur). Growth is how much bigger the hand gets in 0.23 s, as a logarithm.
+
+| Movement | Growth | Verdict |
+| --- | --- | --- |
+| Open palm pushed to the camera | 0.34 to 0.53 | Best candidate: nothing else looks like it, and an open hand holds nothing |
+| Fist pushed to the camera | 0.34 to 0.54 | Seen just as well, but the closed hand already means grab all |
+| Swinging, tilting, opening, closing, pinching | up to 0.11 | No confusion with a push |
+
+A flick is not reliable: fingertips part at 6 to 15 palms per second after a pinch, and at 10 to 19 when the whole hand opens. It lasts one or two frames.
+
+Google's ready-made Gesture Recognizer knows still poses only (fist, open palm, thumbs, victory), no pinch, flick or push. A smarter step would be a small model of our own, trained on recorded points.
+
 ### Gestures
 
 - **Open palm as a shield from meteors.** Left out on purpose until pinch and fist are proven on real cameras. The engine already reports an open palm.
