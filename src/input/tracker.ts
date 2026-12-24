@@ -40,6 +40,8 @@ export class Tracker {
   private lastFrameAt = 0;
   private lastResultAt = 0;
   private starting: Promise<void> | null = null;
+  private errors = 0;
+  private sentAt = 0;
 
   /** Loads the model. Safe to call many times. */
   init(only?: { thread: 'worker' | 'page'; delegate: Delegate }): Promise<void> {
@@ -72,11 +74,24 @@ export class Tracker {
 
   private receive(m: FromWorker) {
     if (m.type === 'result') this.deliver(m.result, m.t);
-    else if (m.type === 'error') { this.stats.lastError = m.message; this.busy = false; }
+    else if (m.type === 'error') { this.stats.lastError = m.message; this.busy = false; void this.failed(); }
+  }
+
+  /** Phones can take the GPU away in the middle of a game. After several errors restart on the CPU. */
+  private async failed() {
+    if (++this.errors !== 5 || !this.worker) return;
+    this.worker.terminate();
+    this.worker = null;
+    this.stats.running = 'restarting';
+    try {
+      await this.start({ thread: 'worker', delegate: 'CPU' });
+      this.busy = false;
+    } catch { this.stats.running = 'stopped'; }
   }
 
   private deliver(result: ProcessResult, t: number) {
     this.busy = false;
+    this.errors = 0;
     if (!this.video) { result.crop?.close(); return; }
     const now = performance.now(), s = this.stats;
     s.inferMs = smooth(s.inferMs, result.inferMs);
@@ -115,8 +130,11 @@ export class Tracker {
     if (video.readyState < 2 || !video.videoWidth) return;
     if (this.lastFrameAt) s.cameraFps = smooth(s.cameraFps, 1000 / Math.max(1, t - this.lastFrameAt));
     this.lastFrameAt = t;
+    // A worker that stays silent for 4 seconds counts as an error too.
+    if (this.busy && t - this.sentAt > 4000) { this.busy = false; this.errors = Math.max(this.errors, 4); void this.failed(); return; }
     if (this.busy) { s.skipped++; return; }
     this.busy = true;
+    this.sentAt = t;
     try {
       if (this.worker) {
         const image = await createImageBitmap(video);

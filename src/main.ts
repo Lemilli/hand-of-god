@@ -131,8 +131,12 @@ function menu() {
   });
 }
 
+/** A phone would dim the screen, because the player waves a hand and never touches it. */
+function keepAwake() { void navigator.wakeLock?.request('screen').catch(() => {}); }
+
 function startLesson() {
   card(null);
+  keepAwake();
   scene = 'lesson'; paused = false;
   game.practice();
   const box = $('lesson');
@@ -160,7 +164,7 @@ function startNight() {
 function setPaused(on: boolean) {
   if (scene !== 'night' && scene !== 'lesson') return;
   paused = on;
-  if (!on) { card(null); return; }
+  if (!on) { card(null); game.sound.unlock(); keepAwake(); return; }
   const cam = input === 'camera';
   card({
     title: 'Paused', text: 'Shake your hand loose. The village can wait.',
