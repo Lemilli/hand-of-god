@@ -1,8 +1,10 @@
 import { DEFAULT_THRESHOLDS } from '../input/gestures.ts';
 import { measureHand } from '../input/metrics.ts';
 import { type Delegate, HandProcessor } from '../input/processor.ts';
+import { packFrame, type RecordedTake, type Recording, scoreRecording, TAKES } from '../input/recording.ts';
 import { Tracker } from '../input/tracker.ts';
 import { poseHand } from '../input/syntheticHand.ts';
+import { actorPose } from './actor.ts';
 import { FakeCamera, type FakePose } from './fakeCamera.ts';
 
 /** Developer page: open /bench.html while the dev server runs. Uses a drawn hand, not a person. */
@@ -133,6 +135,30 @@ async function strikes() {
   return rows;
 }
 
+/** The whole recorder script played by the drawn hand on a virtual clock, so a slow page cannot spoil it. */
+async function playScript(light = 0.35, noise = 0.03, look: Partial<FakePose> = {}, only?: string[]) {
+  const p = await HandProcessor.create('/', 'GPU');
+  let clock = 100, luma = 0;
+  const takes: RecordedTake[] = [];
+  for (const s of TAKES.filter((x) => !only || only.includes(x.id))) {
+    const frames: RecordedTake['frames'] = [];
+    const late = 180 + Math.random() * 150;
+    for (let t = 0; t < s.ms; t += 33.3) {
+      Object.assign(cam.pose, { others: 0.3, light, noise }, actorPose(s.id, s.cues, t, late), look);
+      cam.draw();
+      const bmp = await createImageBitmap(cam.canvas);
+      const r = p.process(bmp, 640, 480, (clock += 33.3), false);
+      bmp.close();
+      luma = r.luma;
+      frames.push(packFrame(r.frame && { ...r.frame, t }, t));
+    }
+    takes.push({ id: s.id, cues: s.cues, frames });
+  }
+  p.close();
+  const rec: Recording = { version: 1, date: '', aspect: 4 / 3, mirror: true, light: luma, camera: 'drawn hand', calibration: null, thresholds: { ...DEFAULT_THRESHOLDS }, takes };
+  return { rec, score: scoreRecording(rec) };
+}
+
 async function speed(thread: 'worker' | 'page', delegate: Delegate) {
   Object.assign(cam.pose, { ...POSES.open, light: 1, noise: 0.01, x: 0.5, y: 0.5, roll: 0 });
   const tr = new Tracker();
@@ -162,5 +188,5 @@ async function speed(thread: 'worker' | 'page', delegate: Delegate) {
   return r;
 }
 
-Object.assign(window, { bench: { cam, accuracy, openings, strikes, speed, HandProcessor, measureHand } });
+Object.assign(window, { bench: { cam, accuracy, openings, strikes, perform: playScript, speed, HandProcessor, measureHand } });
 log('ready');

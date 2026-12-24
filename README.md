@@ -1,6 +1,6 @@
 # Hand of God
 
-A browser 3D game where your real hand becomes the giant hand of a god. The webcam sees your hand, and it appears over a tiny island. Pinch to grab one, close the whole hand to grab everyone in the circle, open to throw, punch to smash.
+A browser 3D game where your real hand becomes the giant hand of a god. The webcam sees your hand, and it appears over a tiny island. Pinch to grab one, close the whole hand to grab everyone in the circle, open to throw, slap with an open palm to smash.
 
 This is an early playable version: one tutorial and one night of 2.5 minutes. It exists to answer two questions. Is hand recognition reliable enough? Is grabbing and throwing fun?
 
@@ -40,7 +40,7 @@ If the page does not open, check that the computer's firewall allows Node.js, an
 | Grab one | Pinch thumb and index finger | Hold the left button | Hold a finger |
 | Grab everyone in the big circle | Close the whole hand | Hold the right button | Add a second finger |
 | Throw | Swing and part the fingers a little | Let go while moving | Let go while moving |
-| Smash | Fist, then swing it down or push it at the camera | Quick right click, Space or a quick click | Tap, or the red button |
+| Slap | Push the open palm towards the camera, fast | Quick right click, Space or a quick click | Tap, or the red button |
 
 Put a villager on the tower and they throw rocks at enemies. Put one next to a damaged house and they repair it.
 
@@ -48,9 +48,21 @@ Put a villager on the tower and they throw rocks at enemies. Put one next to a d
 
 Keys: `D` debug panel, `P` pause, `S` sound, `R` restart the night, `C` calibrate again, `M` switch to the mouse.
 
+## Recording gestures
+
+In the Playground with a camera, "Record my gestures" is a guided two-minute test: pinch, throw, grab all, slap, carry, and moving with no gesture at all. At the end it shows how many gestures were understood and how many happened by mistake.
+
+It saves only 21 points per camera frame into `recordings/`, with no picture. The folder is ignored by git. After any change to the gesture code,
+
+```bash
+npm run replay
+```
+
+runs the new code over every saved recording and prints the same score.
+
 ## Privacy
 
-Recognition runs on the device with [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker/web_js) (Apache-2.0). The model and the runtime are served by the game itself. Video is never saved or sent. "Record points" in the debug panel saves only 21 coordinates per frame, only when you press it.
+Recognition runs on the device with [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker/web_js) (Apache-2.0). The model and the runtime are served by the game itself. Video is never saved or sent. "Record my gestures" and "Record points" save only 21 points per frame, only when you press them, and only on this computer.
 
 ## How recognition is made steady
 
@@ -58,7 +70,8 @@ Recognition runs on the device with [MediaPipe Hand Landmarker](https://ai.googl
 - One Euro filter and a small prediction to hide the delay.
 - Letting go is relative: a pinch ends when the fingertips part by about 1 cm from where they were while holding. The next pinch needs a real closing, so it does not flicker.
 - A pinch and a closed hand differ by the index finger, so folded other fingers do not confuse them.
-- A punch lands where the swing began. With a full hand it waits for the end of the swing, because opening the hand on the way is a throw.
+- A slap is the open hand quickly growing in the picture. It lands where the push began. Fingers that draw in at the same time mean a grab, not a slap.
+- Everything is tested down to 10 camera frames per second, because webcams slow down in the dark.
 - A held item survives half a second without the hand. If the hand vanishes in a fast swing, it counts as a throw.
 - Brightness is measured on the hand, and dark frames are brightened before recognition.
 - If the hand is lost during a night, time almost stops.

@@ -71,7 +71,7 @@ export class HandView {
   setPhoto(b: ImageBitmap) { this.photo.setImage(b); this.hasPhoto = true; }
   forgetPhoto() { this.hasPhoto = false; }
 
-  /** The fist falls on this spot. The hit itself comes SLAM_FALL seconds later. */
+  /** The palm falls on this spot. The hit itself comes SLAM_FALL seconds later. */
   slam(at: THREE.Vector3) { this.slamAge = 0; this.slamAt.copy(at); }
 
   /**
@@ -112,7 +112,7 @@ export class HandView {
     } else {
       const k = 1 - Math.exp(-dt * 26);
       this.pose.fist += ((s.gesture === 'fist' ? 1 : 0) - this.pose.fist) * k;
-      this.pose.pinch += ((s.gesture === 'pinch' ? 1 : s.gesture === 'fist' ? 0 : active ? 0.5 : 0.3) - this.pose.pinch) * k;
+      this.pose.pinch += ((s.gesture === 'pinch' ? 1 : s.gesture === 'fist' || slamming ? 0 : active ? 0.5 : 0.3) - this.pose.pinch) * k;
       const raw = poseHand({ ...this.pose, spread: 0.6 });
       // The mouse hand leans, so the palm does not cover what is being held.
       const roll = -0.62, c = Math.cos(roll), n = Math.sin(roll);

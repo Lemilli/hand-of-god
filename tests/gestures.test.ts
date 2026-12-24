@@ -164,7 +164,7 @@ describe('whole hand', () => {
     const p = new Player().hold({}, 300).move({}, { fist: 1 }, 150).hold({ fist: 1 }, 400).move({ fist: 1 }, { fist: 0 }, 150).hold({}, 300);
     expect(p.count('fistStart')).toBe(1);
     expect(p.count('fistEnd')).toBe(1);
-    expect(p.count('punch')).toBe(0);
+    expect(p.count('slap')).toBe(0);
   });
 
   it('lets go when it opens only partly', () => {
@@ -182,7 +182,7 @@ describe('whole hand', () => {
     p.engine.carrying = true;
     p.move({ x: 0.35, fist: 1 }, { x: 0.65 }, 200).move({ x: 0.65, fist: 1 }, { x: 0.68, fist: 0 }, 80).hold({ x: 0.68 }, 200);
     expect(Math.abs(p.last('fistEnd')!.vx)).toBeGreaterThan(1);
-    expect(p.count('punch')).toBe(0);
+    expect(p.count('slap')).toBe(0);
   });
 
   it('hits where the hand was aiming', () => {
@@ -194,69 +194,67 @@ describe('whole hand', () => {
   });
 });
 
-describe('punch', () => {
-  const fist = { fist: 1, y: 0.35, size: 0.2 };
-  const ready = (carrying = false) => {
-    const p = new Player().hold({ y: 0.35, size: 0.2 }, 300).hold(fist, 500);
-    p.engine.carrying = carrying;
-    return p;
-  };
+describe('slap', () => {
+  const far = { size: 0.18, y: 0.45 };
+  const ready = (base = {}) => new Player({ noise: 0.02, ...far, ...base }).hold({}, 500);
 
-  it('is a fast swing down, aimed where the swing began', () => {
-    const p = ready();
-    const aim = p.engine.sample(p.t), t0 = p.t;
-    p.move(fist, { y: 0.65 }, 170).hold({ ...fist, y: 0.65 }, 400);
-    const e = p.last('punch')!;
-    expect(p.count('punch')).toBe(1);
-    expect(e.way).toBe('down');
-    expect(e.t - t0).toBeLessThan(150);
-    expect(Math.hypot(e.x - aim.x, e.y - aim.y)).toBeLessThan(0.08);
-  });
-
-  it('is a fast push towards the camera', () => {
-    const p = ready().move(fist, { size: 0.3 }, 200).hold({ ...fist, size: 0.3 }, 400);
-    expect(p.count('punch')).toBe(1);
-    expect(p.last('punch')!.way).toBe('camera');
-  });
-
-  it('works again after the hand comes back, and the way back is not a punch', () => {
-    const p = ready();
-    for (let i = 0; i < 3; i++) p.move(fist, { y: 0.65 }, 170).hold({ ...fist, y: 0.65 }, 150).move({ ...fist, y: 0.65 }, { y: 0.35 }, 250).hold(fist, 200);
-    expect(p.count('punch')).toBe(3);
-  });
-
-  it('ignores calm movement, sideways swings and an open hand', () => {
-    const calm = ready().move(fist, { y: 0.65 }, 900).move({ ...fist, y: 0.65 }, { size: 0.3 }, 1200);
-    const side = ready().move(fist, { x: 0.75 }, 170);
-    const open = new Player().hold({ y: 0.35 }, 300).move({ y: 0.35 }, { y: 0.65 }, 170).hold({ y: 0.65 }, 200);
-    expect([calm, side, open].map((p) => p.count('punch'))).toEqual([0, 0, 0]);
-  });
-
-  it('is not triggered by closing the hand or by noise', () => {
-    for (let seed = 1; seed <= 10; seed++) {
-      const p = new Player({ noise: 0.03, size: 0.2 });
-      p.random = rng(seed * 31);
-      p.hold({}, 300).move({}, { fist: 1 }, 130).hold({ fist: 1 }, 2000);
-      expect(p.count('punch')).toBe(0);
+  it('is an open palm pushed to the camera, aimed where the push began', () => {
+    for (const ms of [100, 170, 250, 330]) {
+      for (const base of [{}, { left: true }, { roll: 0.5 }, { x: 0.35 }, { others: 0.6 }]) {
+        const p = ready(base);
+        const aim = p.engine.sample(p.t), t0 = p.t;
+        p.move(far, { size: 0.27 }, ms).hold({ size: 0.27 }, 400);
+        expect(p.count('slap')).toBe(1);
+        const e = p.last('slap')!;
+        expect(e.t - t0).toBeLessThanOrEqual(ms + 40);
+        expect(Math.hypot(e.x - aim.x, e.y - aim.y)).toBeLessThan(0.1);
+        expect(p.count('pinchStart') + p.count('fistStart')).toBe(0);
+      }
     }
   });
 
-  it('with a full hand waits for the end of the swing', () => {
-    const p = ready(true).move(fist, { y: 0.7 }, 200);
-    expect(p.count('punch')).toBe(0);
-    p.hold({ ...fist, y: 0.7 }, 200);
-    expect(p.count('punch')).toBe(1);
+  it('works several times in a row, and pulling back is not a slap', () => {
+    const p = ready();
+    for (let i = 0; i < 4; i++) p.move(far, { size: 0.27 }, 170).hold({ size: 0.27 }, 100).move({ size: 0.27 }, { size: 0.18 }, 300).hold({}, 200);
+    expect(p.count('slap')).toBe(4);
   });
 
-  it('with a full hand becomes a throw when the hand opens in the swing', () => {
-    const p = ready(true).move(fist, { y: 0.6 }, 170).move({ ...fist, y: 0.6 }, { y: 0.68, fist: 0 }, 70).hold({ y: 0.68, size: 0.2 }, 300);
-    expect(p.count('punch')).toBe(0);
-    expect(p.last('fistEnd')!.vy).toBeGreaterThan(1);
+  it('is not triggered by ordinary movements', () => {
+    const cases: [string, (p: Player) => unknown][] = [
+      ['leaning closer', (p) => p.move(far, { size: 0.3 }, 1300)],
+      ['swing sideways', (p) => p.move({ ...far, x: 0.25 }, { x: 0.75 }, 170)],
+      ['swing down', (p) => p.move({ ...far, y: 0.3 }, { y: 0.7 }, 170)],
+      ['closing and opening', (p) => p.move(far, { fist: 1 }, 150).hold({ fist: 1 }, 200).move({ ...far, fist: 1 }, { fist: 0 }, 150)],
+      ['pinch and throw', (p) => p.hold({ pinch: 1 }, 300).move({ ...far, pinch: 1 }, { x: 0.8 }, 170).hold({ x: 0.8 }, 200)],
+      ['fist to the camera', (p) => p.hold({ fist: 1 }, 300).move({ ...far, fist: 1 }, { size: 0.28 }, 170)],
+      ['reaching closer to grab', (p) => p.move(far, { size: 0.26, fist: 1 }, 250)],
+      ['reaching closer slowly to grab', (p) => p.move(far, { size: 0.27, fist: 1 }, 400)],
+      ['reaching closer to pinch', (p) => p.move(far, { size: 0.25, pinch: 1 }, 300)],
+      ['rolling the hand', (p) => p.move(far, { roll: 0.9 }, 250)],
+    ];
+    for (const [name, run] of cases) {
+      for (const fps of [30, 15]) {
+        let slaps = 0;
+        for (let seed = 1; seed <= 25; seed++) {
+          const p = new Player({ noise: 0.03, ...far }, fps);
+          p.random = rng(seed * 41);
+          run(p.hold({}, 500));
+          p.hold({}, 200);
+          slaps += p.count('slap');
+        }
+        expect(`${name}, ${fps} fps: ${slaps}`).toBe(`${name}, ${fps} fps: 0`);
+      }
+    }
   });
 
-  it('counts when the camera loses the fist in the swing', () => {
-    const p = ready().move(fist, { y: 0.52 }, 100).hold(null, 200);
-    expect(p.count('punch')).toBe(1);
+  it('counts when the camera loses the hand in the push', () => {
+    const p = ready().move(far, { size: 0.225 }, 100).hold(null, 200);
+    expect(p.count('slap')).toBe(1);
+  });
+
+  it('does not fire while the hand is only appearing', () => {
+    const p = new Player(far).hold(null, 200).move({ size: 0.16 }, { size: 0.2 }, 100).hold({ size: 0.2 }, 300);
+    expect(p.count('slap')).toBe(0);
   });
 });
 

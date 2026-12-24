@@ -3,3 +3,5 @@ dist
 .DS_Store
 *.log
 .cert
+# Points of a real hand: personal, so they stay on this computer.
+recordings

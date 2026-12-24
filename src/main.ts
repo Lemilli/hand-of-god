@@ -10,6 +10,8 @@ import type { Crop, ProcessResult } from './input/processor.ts';
 import { Tracker } from './input/tracker.ts';
 import { Debug } from './ui/debug.ts';
 import { $, banner, card, popup } from './ui/dom.ts';
+import { type Recording, scoreRecording } from './input/recording.ts';
+import { Recorder, saveRecording } from './ui/recorder.ts';
 import { loadTuning, Playground } from './ui/playground.ts';
 import { type InputMode, Tutorial } from './ui/tutorial.ts';
 
@@ -29,12 +31,13 @@ const debug = new Debug();
 const touchDevice = matchMedia('(pointer: coarse)').matches;
 
 let input: InputMode = touchDevice ? 'touch' : 'mouse';
-let scene: 'menu' | 'loading' | 'lesson' | 'play' | 'night' | 'over' = 'menu';
+let scene: 'menu' | 'loading' | 'lesson' | 'play' | 'record' | 'night' | 'over' = 'menu';
 /** Where calibration and lessons lead. */
 let goal: 'night' | 'play' = 'night';
 let paused = false;
 let lesson: Tutorial | null = null;
 let play: Playground | null = null;
+let recorder: Recorder | null = null;
 let lastResult: ProcessResult | null = null;
 let crop: Crop | null = null;
 let recording: HandFrame[] | null = null;
@@ -46,6 +49,7 @@ tracker.onResult = (r, t) => {
   lastResult = r;
   engine.mirror = camera.facing === 'user';
   engine.ingest(r.frame, t);
+  recorder?.frame(r.frame, t);
   game.hand.tooDark = r.light === 'dark';
   if (r.crop) { game.hand.setPhoto(r.crop); crop = r.cropRect; }
   if (r.frame && recording) recording.push(r.frame);
@@ -93,7 +97,7 @@ Object.assign(engine.thresholds, loadTuning());
 
 function cameraProblem(warn: string) {
   scene = 'menu';
-  lesson = null;
+  lesson = null; play = null; recorder = null;
   setInput(touchDevice ? 'touch' : 'mouse');
   game.calm();
   card({
@@ -123,7 +127,7 @@ function startPointer() {
 // ------------------------------------------------------------------ flow
 
 function menu() {
-  scene = 'menu'; paused = false; lesson = null; play = null; goal = 'night';
+  scene = 'menu'; paused = false; lesson = null; play = null; recorder = null; goal = 'night';
   game.calm();
   setInput(touchDevice ? 'touch' : 'mouse');
   card({
@@ -165,9 +169,39 @@ function startLesson() {
 function startPlayground() {
   card(null);
   keepAwake();
-  scene = 'play'; paused = false; lesson = null; goal = 'play';
+  scene = 'play'; paused = false; lesson = null; recorder = null; goal = 'play';
   game.practice(true);
   play = new Playground(game, engine, input === 'camera');
+}
+
+/** Two guided minutes that show how well the gestures work for this hand, camera and light. */
+function startRecording() {
+  if (input !== 'camera') return;
+  card(null);
+  keepAwake();
+  scene = 'record'; play = null;
+  game.practice();
+  recorder = new Recorder();
+  recorder.onCue = () => game.sound.cue();
+}
+
+async function finishRecording(r: Recorder) {
+  recorder = null;
+  const v = camera.video;
+  const rec: Recording = {
+    version: 1, date: new Date().toISOString(), aspect: v.videoWidth / v.videoHeight, mirror: engine.mirror,
+    light: lastResult?.luma ?? 0, camera: `${cameraInfo()}, ${Math.round(tracker.stats.cameraFps)} fps`,
+    calibration: engine.calibration, thresholds: { ...engine.thresholds }, takes: r.takes,
+  };
+  const s = scoreRecording(rec), file = await saveRecording(rec);
+  if (scene !== 'record') return;
+  card({
+    title: 'Recorded',
+    nums: [...s.rows.map((q): [string, string] => [q.name, `${q.right}/${q.total}`]), ['Not asked for', String(s.extras.length)]],
+    text: 'Thank you! This is how the game understood your hand.',
+    ...(s.stalls > 3 ? { warn: `The picture stalled ${s.stalls} times, so this score is not reliable. Keep this tab in front and record again.` } : {}), small: `Saved to ${file}. Only points, no video.`,
+    buttons: [{ label: 'Back to the playground', main: true, run: startPlayground }, { label: 'Record again', run: startRecording }],
+  });
 }
 
 function startNight() {
@@ -231,6 +265,8 @@ $('btnFlip').onclick = async () => {
 $('btnDebug').onclick = () => toggleDebug();
 $('skip').onclick = () => (goal === 'play' ? startPlayground() : startNight());
 $('playNight').onclick = startNight;
+$('playRecord').onclick = startRecording;
+$('recStop').onclick = startPlayground;
 $('smash').addEventListener('pointerdown', (e) => { e.stopPropagation(); pointer.smash(); });
 stage.addEventListener('pointerdown', () => {
   game.sound.unlock();
@@ -290,7 +326,7 @@ function flashHint(text: string) { flashUntil = performance.now() + 2500; const 
 function updateHint(now: number, s: HandState) {
   if (now < flashUntil) return;
   const el = $('hint');
-  const hint = input === 'camera' && !paused && (scene === 'night' || scene === 'lesson' || scene === 'play') ? cameraHint(s, lastResult?.light ?? 'good') : null;
+  const hint = input === 'camera' && !paused && (scene === 'night' || scene === 'lesson' || scene === 'play' || scene === 'record') ? cameraHint(s, lastResult?.light ?? 'good') : null;
   if (!hint) { hintId = ''; el.className = ''; return; }
   if (hint.id !== hintId) { hintId = hint.id; hintSince = now; }
   const wait = hint.urgent ? 800 : 1300;
@@ -348,7 +384,7 @@ function step(dt: number, now: number) {
   for (const e of events) { if (e.type === 'lost') debug.losses++; if ((e.type === 'pinchEnd' || e.type === 'fistEnd') && e.byLoss) debug.drops++; }
   engine.carrying = game.held.length > 0;
   if (!paused) play?.events(events);
-  if (input !== 'camera' && scene !== 'lesson' && scene !== 'night' && scene !== 'play') s.present = false;
+  if (input !== 'camera' && scene !== 'lesson' && scene !== 'night' && scene !== 'play' && scene !== 'record') s.present = false;
 
   if (!paused) {
     // Without a hand the world waits: losing the camera must not lose the round.
@@ -357,6 +393,7 @@ function step(dt: number, now: number) {
     game.update(dt, s, events, engine.mirror, input === 'camera' ? crop : null);
     lesson?.update(dt, s);
     play?.update(dt, s);
+    if (recorder) { const r = recorder; r.update(now, s.present); if (r.done) void finishRecording(r); }
     if (lesson?.done) {
       // What the player set in the playground wins over the calibration.
       Object.assign(engine.thresholds, loadTuning());
@@ -369,6 +406,7 @@ function step(dt: number, now: number) {
   $('hud').hidden = !(playing || scene === 'lesson' || scene === 'play');
   $('smash').hidden = !(input === 'touch' && (scene === 'night' || scene === 'lesson' || scene === 'play'));
   $('play').hidden = scene !== 'play' || paused;
+  $('rec').hidden = scene !== 'record' || !recorder;
   $('tools').hidden = scene === 'loading';
   $('btnPause').hidden = scene === 'menu' || scene === 'over';
   $('lesson').hidden = scene !== 'lesson' || paused;
@@ -402,7 +440,7 @@ function step(dt: number, now: number) {
 // ------------------------------------------------------------------ developer helpers
 
 if (import.meta.env.DEV) {
-  Object.assign(window, { god: { game, engine, tracker, pointer, camera, debug, step, startNight, startLesson, get lesson() { return lesson; }, get scene() { return scene; } } });
+  Object.assign(window, { god: { game, engine, tracker, pointer, camera, debug, step, startNight, startLesson, get lesson() { return lesson; }, get recorder() { return recorder; }, startRecording, get scene() { return scene; } } });
   const { MouseBot } = await import('./dev/mouseBot.ts');
   const { simulateNight } = await import('./dev/sim.ts');
   const { pickCheck } = await import('./dev/pickCheck.ts');

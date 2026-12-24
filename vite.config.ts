@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import basicSsl from '@vitejs/plugin-basic-ssl';
@@ -35,6 +35,35 @@ function mediapipeWasm(): Plugin {
   };
 }
 
+const MAX_RECORDING = 30e6;
+
+/** Lets the Playground save hand points into ./recordings. Only from the game's own page, only this format. */
+function recordings(): Plugin {
+  return {
+    name: 'recordings',
+    configureServer(server) {
+      server.middlewares.use('/__recordings', (req, res) => {
+        const answer = (code: number, body: object) => { res.statusCode = code; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)); };
+        const origin = req.headers.origin;
+        if (req.method !== 'POST' || !origin || new URL(origin).host !== req.headers.host) return answer(403, { error: 'not allowed' });
+        const parts: Buffer[] = [];
+        let size = 0;
+        req.on('data', (c: Buffer) => { size += c.length; if (size > MAX_RECORDING) req.destroy(); else parts.push(c); });
+        req.on('end', () => {
+          try {
+            const rec = JSON.parse(Buffer.concat(parts).toString('utf8')) as { version?: number; takes?: unknown };
+            if (rec.version !== 1 || !Array.isArray(rec.takes)) return answer(400, { error: 'not a recording' });
+            const dir = join(import.meta.dirname, 'recordings'), file = `${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
+            mkdirSync(dir, { recursive: true });
+            writeFileSync(join(dir, file), JSON.stringify(rec));
+            answer(200, { file: `recordings/${file}` });
+          } catch { answer(400, { error: 'bad data' }); }
+        });
+      });
+    },
+  };
+}
+
 /** Prints a QR code with the HTTPS address, so a phone on the same Wi-Fi can open the game. */
 function phoneQr(): Plugin {
   return {
@@ -63,7 +92,7 @@ export default defineConfig(({ mode }) => {
     base: './',
     // Separate caches, so `dev` and `phone` can run at the same time.
     cacheDir: phone ? 'node_modules/.vite-phone' : 'node_modules/.vite',
-    plugins: [mediapipeWasm(), ...(phone ? [basicSsl({ name: 'hand-of-god' }), phoneQr()] : [])],
+    plugins: [mediapipeWasm(), recordings(), ...(phone ? [basicSsl({ name: 'hand-of-god' }), phoneQr()] : [])],
     server: { port: phone ? 5174 : 5173, host: phone ? true : 'localhost', open: false },
     worker: { format: 'es' },
     build: { target: 'es2022', chunkSizeWarningLimit: 4000 },

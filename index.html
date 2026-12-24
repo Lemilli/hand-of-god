@@ -20,7 +20,7 @@
         <div class="night"><div class="track"><div class="fill" id="nightFill"></div><span class="sun">☀️</span></div><div class="label" id="nightLabel"></div></div>
         <div class="score"><b id="score">0</b></div>
       </div>
-      <button id="smash" class="smash" hidden>👊<small>SMASH</small></button>
+      <button id="smash" class="smash" hidden>🖐️<small>SLAP</small></button>
     </div>
 
     <div id="banner"></div>
@@ -37,7 +37,14 @@
       <p id="playText"></p>
       <div id="playRows"></div>
       <pre id="playLog"></pre>
-      <div class="row"><button id="playNight" class="main">Start the night</button><button id="playReset">Reset sliders</button></div>
+      <div class="row"><button id="playNight" class="main">Start the night</button><button id="playReset">Reset sliders</button><button id="playRecord">🎥 Record my gestures (2 min)</button></div>
+    </div>
+
+    <div id="rec" hidden>
+      <div class="head"><span id="recIcon"></span><div><h2 id="recTitle"></h2><p id="recText"></p></div><button id="recStop" class="ghost">Stop</button></div>
+      <div id="recSay"></div>
+      <div class="bar"><i id="recBar"></i></div>
+      <small><span id="recStep"></span>. Only 21 points of your hand are saved, no video.</small>
     </div>
 
     <div id="eye" hidden>

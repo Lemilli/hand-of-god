@@ -18,8 +18,8 @@ export const STEPS: Step[] = [
     text: { camera: 'Swing your hand and open your fingers. Into the sea!', mouse: 'Let go while the mouse is moving. Into the sea!', touch: 'Let go while your finger is moving. Into the sea!' } },
   { id: 'bunch', icon: '🫳', title: { camera: 'Close your whole hand: grab them all', mouse: 'Hold the right button: grab them all', touch: 'Drag with two fingers: grab them all' },
     text: { camera: 'It takes everyone in the big circle. Swing and open to throw.', mouse: 'It takes everyone in the big circle. Let go while moving.', touch: 'It takes everyone in the big circle. Let go while moving.' } },
-  { id: 'smash', icon: '👊', title: { camera: 'Make a fist and punch', mouse: 'Quick right click to smash', touch: 'Tap to smash' },
-    text: { camera: 'Swing the fist down fast, or push it at the camera.', mouse: 'Or a quick click, or Space. The fist falls on the ring.', touch: 'Tap the imps, or use the red button.' } },
+  { id: 'smash', icon: '🖐️', title: { camera: 'Slap them with an open palm', mouse: 'Quick right click to slap', touch: 'Tap to slap' },
+    text: { camera: 'Push your open hand towards the camera, fast.', mouse: 'Or a quick click, or Space. The palm falls on the ring.', touch: 'Tap the imps, or use the red button.' } },
 ];
 
 /** Short lessons, one gesture each. With a camera they also tune the gesture thresholds. */

@@ -1,0 +1,17 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { type Recording, scoreRecording } from '../src/input/recording.ts';
+
+/** Runs the current gesture code over every saved recording: `npm run replay`. */
+const dir = join(import.meta.dirname, '..', 'recordings');
+const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort() : [];
+if (!files.length) console.log('No recordings yet. Open the Playground and press "Record my gestures".');
+for (const file of files) {
+  const rec = JSON.parse(readFileSync(join(dir, file), 'utf8')) as Recording;
+  const s = scoreRecording(rec);
+  console.log(`\n${file}  light ${Math.round(rec.light * 100)}%, ${rec.camera}, hand seen in ${(s.seen * 100).toFixed(1)}% of frames`);
+  if (s.stalls) console.log(`  WARNING: the camera stalled ${s.stalls} times, the score is not reliable`);
+  for (const r of s.rows) console.log(`  ${r.name.padEnd(9)} ${`${r.right}/${r.total}`.padStart(5)}   ${r.delay} ms after the request`);
+  console.log(`  not asked for: ${s.extras.length} (${s.extrasPerMinute.toFixed(1)} per minute)`);
+  for (const e of s.extras) console.log(`    ${e.take} at ${(e.t / 1000).toFixed(1)} s: ${e.type}`);
+}

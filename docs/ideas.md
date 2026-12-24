@@ -44,6 +44,8 @@ Measured on the drawn hand at 30 fps (`bench.strikes()`, no motion blur). Growth
 | Fist pushed to the camera | 0.34 to 0.54 | Seen just as well, but the closed hand already means grab all |
 | Swinging, tilting, opening, closing, pinching | up to 0.11 | No confusion with a push |
 
+The slap replaced the punch on 25 December 2026. Its one trap was found by simulation: reaching forward while closing the hand looked like a slap in 36 of 60 tries. Now fingers that draw in cancel it: 0 of 60, and 59 of 60 real slaps still count.
+
 A flick is not reliable: fingertips part at 6 to 15 palms per second after a pinch, and at 10 to 19 when the whole hand opens. It lasts one or two frames.
 
 Google's ready-made Gesture Recognizer knows still poses only (fist, open palm, thumbs, victory), no pinch, flick or push. A smarter step would be a small model of our own, trained on recorded points.
@@ -51,7 +53,6 @@ Google's ready-made Gesture Recognizer knows still poses only (fist, open palm, 
 ### Gestures
 
 - **Open palm as a shield from meteors.** Left out on purpose until pinch and fist are proven on real cameras. The engine already reports an open palm.
-- Slap with an open hand: same swing as the punch, flat palm. Wider and weaker, or blows enemies away. Asked for by the first player.
 - Flick a finger to shoot one imp. Rub the palm to put out a fire. Wave to make wind for boats.
 - Only add a gesture if it is big, obvious and cannot be confused with a pinch or a fist.
 

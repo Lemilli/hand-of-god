@@ -288,7 +288,7 @@ export class Game {
     else if (e.type === 'pinchCancel') this.letGo(0, 0);
     else if (e.type === 'pinchEnd' || e.type === 'fistEnd') this.throwAll(e);
     else if (e.type === 'fistStart') this.grabAll(e);
-    else if (e.type === 'punch') this.slam(e);
+    else if (e.type === 'slap') this.slam(e);
   }
 
   /** The creature nearest to the cursor on screen, enemies slightly preferred. */
@@ -365,7 +365,7 @@ export class Game {
       const a = n > 1 ? -Math.PI / 2 + (i - (n - 1) / 2) * Math.min(0.85, 5.2 / n) : 0, r = n > 1 ? 0.85 + (i % 2) * 0.25 : 0;
       c.group.rotation.set(h.tilt, 0, h.swing + (n > 1 ? (a + Math.PI / 2) * 0.55 : 0));
       this.tmp.set(0, -c.height * (n > 1 ? 0.5 : 0.93), 0).applyEuler(c.group.rotation);
-      const want = this.tmp.add(this.slams.length ? this.hand.grip : this.grip).addScaledVector(side, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r);
+      const want = this.tmp.add(this.grip).addScaledVector(side, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r);
       // Those grabbed from the edge of the circle fly into the hand instead of jumping there.
       c.pos.lerp(want, c.age < 0.16 ? 1 - Math.exp(-real * 26) : 1);
     });
@@ -453,7 +453,7 @@ export class Game {
   }
 
   private slam(e: GestureEvent) {
-    if (this.slamReady > 0 || this.mode === 'over') return;
+    if (this.slamReady > 0 || this.held.length || this.mode === 'over') return;
     this.slamReady = SLAM.cooldown;
     const p = this.at(e.x, e.y, HOVER, new THREE.Vector3());
     // Land on the enemy that is almost under the fist.
@@ -473,16 +473,6 @@ export class Game {
     }
     const y = groundY(x, z);
     let hits = 0;
-    // Whoever is in the fist hits the ground first.
-    const inFist = this.held;
-    this.held = [];
-    inFist.forEach((c, i) => {
-      const a = (i / inFist.length) * 6.28, d = inFist.length > 1 ? 0.9 : 0;
-      this.world.scene.add(c.group);
-      c.pos.set(x + Math.cos(a) * d, groundY(x + Math.cos(a) * d, z + Math.sin(a) * d), z + Math.sin(a) * d);
-      c.group.rotation.set(0, a, 0);
-      c.set('stun');
-    });
     for (const c of [...this.creatures]) {
       if (!c.onFeet) continue;
       const dx = c.pos.x - x, dz = c.pos.z - z, d = Math.hypot(dx, dz);

@@ -84,6 +84,7 @@ export class Sound {
     this.tone('triangle', f * 1.27, f * 0.46, d, 0.2, 0, 28);
     this.hiss('bandpass', 700 + power * 900, 260, 0.28 + power * 0.1, 0.35 * power, 0, 1.4);
   }
+  cue() { if (this.ok('cue', 0.05)) this.tone('sine', 880, 880, 0.12, 0.3); }
   drop() { if (this.ok('drop', 0.05)) this.tone('sine', 260, 180, 0.08, 0.2); }
   thud(power: number) {
     if (!this.ok('thud', 0.04)) return;

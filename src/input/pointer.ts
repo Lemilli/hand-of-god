@@ -5,7 +5,7 @@ const TAP_MS = 220, TAP_PX = 14, HOLD_ALL_MS = 150;
 /**
  * Mouse and touch, reported with the same events as the camera hand.
  * Press and drag is a pinch. Holding the right button, or a second finger, closes the whole hand.
- * A quick tap, a quick right click, Space or the Smash button is a punch.
+ * A quick tap, a quick right click, Space or the Slap button is a slap.
  */
 export class PointerInput {
   events: GestureEvent[] = [];
@@ -19,7 +19,6 @@ export class PointerInput {
   private gesture: Gesture = 'open';
   private history: { t: number; x: number; y: number }[] = [];
   private down: { id: number; t: number; px: number; py: number; moved: boolean; all: boolean } | null = null;
-  private fistUntil = 0;
   private off = new AbortController();
 
   constructor(el: HTMLElement) {
@@ -66,7 +65,7 @@ export class PointerInput {
     if (!this.down || e.pointerId !== this.down.id) return;
     const tap = performance.now() - this.down.t < TAP_MS && !this.down.moved && e.type === 'pointerup';
     this.down = null;
-    if (this.gesture === 'fist' && !this.fistUntil) {
+    if (this.gesture === 'fist') {
       this.gesture = 'open';
       this.emit('fistEnd', velocity(this.history, performance.now(), 130));
       return;
@@ -82,21 +81,16 @@ export class PointerInput {
   private closeHand() {
     if (this.gesture === 'fist') return;
     this.gesture = 'fist';
-    this.fistUntil = 0;
     this.emit('fistStart');
   }
 
   smash() {
-    if (this.gesture === 'pinch') return;
-    this.gesture = 'fist';
-    this.fistUntil = performance.now() + 260;
-    this.emit('punch');
+    if (this.gesture !== 'open') return;
+    this.emit('slap');
   }
 
   sample(t: number): HandState {
     if (this.down?.all && this.gesture !== 'fist' && (this.down.moved || t - this.down.t > HOLD_ALL_MS)) this.closeHand();
-    // After a punch the hand opens by itself.
-    if (this.gesture === 'fist' && this.fistUntil && t > this.fistUntil) { this.gesture = 'open'; this.fistUntil = 0; }
     const v = velocity(this.history, t, 90);
     return {
       present: this.present, gesture: this.present ? this.gesture : 'none', x: this.x, y: this.y,

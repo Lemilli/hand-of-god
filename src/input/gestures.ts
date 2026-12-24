@@ -7,18 +7,16 @@ export type Gesture = 'none' | 'open' | 'relaxed' | 'pinch' | 'fist';
 /**
  * pinch: two fingertips together hold one creature.
  * fist: the whole hand closed, holds everyone in the circle. It may grow out of a pinch.
- * punch: a closed hand swung down or pushed to the camera.
+ * slap: the open palm pushed to the camera.
  */
 export interface GestureEvent {
-  type: 'found' | 'lost' | 'pinchStart' | 'pinchEnd' | 'pinchCancel' | 'fistStart' | 'fistEnd' | 'punch';
+  type: 'found' | 'lost' | 'pinchStart' | 'pinchEnd' | 'pinchCancel' | 'fistStart' | 'fistEnd' | 'slap';
   /** Game screen position, 0..1, x right, y down. */
   x: number; y: number;
   /** Screens per second. Set for pinchEnd and fistEnd: this is the throw. */
   vx: number; vy: number;
   /** pinchEnd and fistEnd: the hand disappeared instead of opening. */
   byLoss?: boolean;
-  /** punch only. */
-  way?: 'down' | 'camera';
 }
 
 export interface Thresholds {
@@ -34,14 +32,17 @@ export interface Thresholds {
   fistStart: number;
   /** The hand counts as open when it opens by this much from its tightest point. */
   fistRelease: number;
-  /** Effort needed for a punch, 1 is normal, less is easier. */
-  punch: number;
+  /** Effort needed for a slap, 1 is normal, less is easier. */
+  slap: number;
 }
 
-export const DEFAULT_THRESHOLDS: Thresholds = { pinchStart: 0.36, release: 0.12, fistStart: 0.58, fistRelease: 0.28, punch: 1 };
+export const DEFAULT_THRESHOLDS: Thresholds = { pinchStart: 0.36, release: 0.12, fistStart: 0.58, fistRelease: 0.28, slap: 1 };
 
-/** Punch speeds, in palm lengths per second (a palm is about 9 cm) and in growth of the hand. */
-const PUNCH = { down: 7, travel: 0.5, growth: 0.2, growthRate: 1.2, rearmMs: 260 };
+/**
+ * Growth of the hand in the picture, as a logarithm: 0.22 is a quarter bigger, for example from
+ * 50 to 40 cm. Measured on a drawn hand: a push gives 0.34 and more, any other movement up to 0.11.
+ */
+const SLAP = { growth: 0.22, rate: 1.05, rateMs: 180, windowMs: 280, drawnIn: 0.07, gapShrink: 0.18, rearmMs: 450, quietMs: 260 };
 
 export const TIMING = {
   /** A borderline gesture must repeat for this long. A clear one starts at once. */
@@ -54,6 +55,14 @@ export const TIMING = {
   graceHoldingMs: 520,
   /** Movement window used for the throw. */
   throwWindowMs: 170,
+  /**
+   * The measured fingertip gap drifts while a held hand travels across the picture. The grip follows
+   * a slow drift this fast and this far. Letting go is quicker, so it still stands out.
+   */
+  gripFollowMs: 1500,
+  gripFollowMax: 0.05,
+  /** Touching fingertips sometimes read as a gap of zero. Real ones are about 1 cm apart, centre to centre. */
+  touching: 0.08,
   /** Losing the hand faster than this (screens/s) counts as a throw, not a drop. */
   fastLoss: 1.1,
 };
@@ -90,8 +99,8 @@ export function reachBox(cal: Calibration, aspect: number): Reach {
 
 interface Sample {
   t: number; x: number; y: number;
-  /** Palm centre and size in the picture, for punches. Units are picture heights. */
-  px?: number; py?: number; size?: number;
+  /** Palm size in picture heights, and whether the hand is open: for slaps. */
+  size?: number; flat?: boolean; gap?: number;
   bend?: number;
 }
 
@@ -117,10 +126,10 @@ export class HandEngine {
   mirror = true;
   calibration: Calibration | null = null;
   events: GestureEvent[] = [];
-  /** The game says whether something is held: then a punch waits for the end of the swing. */
+  /** The game says whether something is held: then a lost hand gets more patience. */
   carrying = false;
   /** Live values for the playground: 1 means the gesture happens. */
-  meters = { letGo: 0, closed: 0, punch: 0 };
+  meters = { letGo: 0, closed: 0, slap: 0 };
 
   private fx = new OneEuro();
   private fy = new OneEuro();
@@ -146,8 +155,7 @@ export class HandEngine {
   /** Gap averaged over a few frames, for that comparison. */
   private calmGap = 1;
   private tightest = 0;
-  private fistSince = 0;
-  private swing: { way: 'down' | 'camera'; x: number; y: number; peak: number; firedAt: number } | null = null;
+  private slapReadyAt = 0;
   private fistEndedAt = -1e9;
   private pendingSince: Partial<Record<'pinch' | 'fist' | 'release' | 'unfist', number>> = {};
   private jump: Sample | null = null;
@@ -181,12 +189,11 @@ export class HandEngine {
       this.state = 'relaxed';
       this.wide = this.calmGap = 1;
       this.shut = 0;
-      this.swing = null;
     }
     this.frame = frame;
     this.metrics = m;
     this.lastSeen = t;
-    this.history.push({ t, x: raw.x, y: raw.y, px: m.palm.x * frame.aspect, py: m.palm.y, size: m.size, bend: m.bend });
+    this.history.push({ t, x: raw.x, y: raw.y, size: m.size, bend: m.bend, gap: m.pinchGap, flat: looseOpen(m, this.thresholds) });
     while (this.history.length > 40) this.history.shift();
     this.x = this.fx.next(raw.x, t);
     this.y = this.fy.next(raw.y, t);
@@ -200,8 +207,8 @@ export class HandEngine {
   private miss(t: number) {
     if (!this.present) return;
     const lost = t - this.lastSeen;
-    // A punch is fast, so the camera often loses the hand before the end of it.
-    if (this.state === 'fist' && lost > 90) this.punch(this.lastSeen, true);
+    // A slap is fast and ends close to the camera, which often loses the hand before the end.
+    if (this.state !== 'pinch' && this.state !== 'fist' && lost > 60) this.slap(this.lastSeen, true);
     const holding = this.state === 'pinch' || (this.state === 'fist' && this.carrying);
     if (lost < (holding ? TIMING.graceHoldingMs : TIMING.graceMs)) return;
     if (this.state === 'pinch' || this.state === 'fist') {
@@ -214,13 +221,12 @@ export class HandEngine {
     this.present = false;
     this.vx = this.vy = 0;
     this.offset = null;
-    this.swing = null;
     this.emit('lost');
   }
 
   private classify(m: HandMetrics, t: number) {
     const th = this.thresholds;
-    this.meters = { letGo: 0, closed: m.fist / th.fistStart, punch: 0 };
+    this.meters = { letGo: 0, closed: m.fist / th.fistStart, slap: 0 };
     const held = (key: keyof typeof this.pendingSince, on: boolean, sure: boolean) => {
       if (!on) { delete this.pendingSince[key]; return false; }
       const since = this.pendingSince[key] ??= t;
@@ -232,16 +238,13 @@ export class HandEngine {
       this.tightest = Math.max(this.tightest, m.fist);
       const opened = this.tightest - m.fist;
       this.meters.letGo = opened / th.fistRelease;
-      if (held('unfist', opened > th.fistRelease, opened > th.fistRelease * 1.7)) {
+      if (held('unfist', opened > th.fistRelease, false)) {
         this.fistEndedAt = t;
         this.state = 'relaxed';
         this.wide = this.calmGap = m.pinchGap;
         this.shut = 0;
-        this.swing = null;
         this.emit('fistEnd', throwV());
-        return;
       }
-      this.punch(t, false);
       return;
     }
 
@@ -264,11 +267,13 @@ export class HandEngine {
       return;
     }
 
-    if (fistNow) { this.startFist(t); return; }
+    // Fingers often shake at the end of a slap, that is not a grab.
+    const quiet = t < this.slapReadyAt - SLAP.rearmMs + SLAP.quietMs;
+    if (fistNow && !quiet) { this.startFist(t); return; }
     this.calmGap += (m.pinchGap - this.calmGap) * 0.4;
     const closing = m.pinchGap < this.wide - 0.09 || this.calmGap < this.shut + 0.04;
     this.wide = Math.max(this.calmGap, this.wide - 0.004);
-    const canPinch = t - this.fistEndedAt > TIMING.afterFistMs && m.fist < th.fistStart && closing;
+    const canPinch = t - this.fistEndedAt > TIMING.afterFistMs && m.fist < th.fistStart && closing && !quiet;
     if (held('pinch', canPinch && m.pinchGap < th.pinchStart, m.pinchGap < th.pinchStart * 0.75 && m.fist < 0.4)) {
       this.state = 'pinch';
       const finger = m.gaps[1].flat + m.gaps[1].deep < (m.gaps[0].flat + m.gaps[0].deep) * 0.8 ? 1 : 0;
@@ -279,6 +284,7 @@ export class HandEngine {
       this.emit('pinchStart');
       return;
     }
+    this.slap(t, false);
     const flat = Math.max(...m.curls) < 0.35 && m.pinchGap > th.pinchStart + 0.2;
     this.state = flat ? 'open' : 'relaxed';
   }
@@ -292,11 +298,11 @@ export class HandEngine {
     const dt = Math.min(100, t - (this.history[this.history.length - 2]?.t ?? t));
     for (const [key, floor] of [['flat', 'flat0'], ['deep', 'deep0']] as const) {
       const v = now[key];
-      if (v < g[key]) { g[key] += (v - g[key]) * 0.5; g[floor] = Math.min(g[floor], g[key]); }
-      // Fingers relax a little on a long carry. Follow that slowly, and only a little.
-      else g[key] = Math.min(g[floor] + 0.05, g[key] + (v - g[key]) * (1 - Math.exp(-dt / 1500)));
+      // Down in small steps, so one wrong frame cannot pull the grip far.
+      if (v < g[key]) { g[key] += Math.max(-0.05, (v - g[key]) * 0.5); g[floor] = Math.min(g[floor], g[key]); }
+      else g[key] = Math.min(g[floor] + TIMING.gripFollowMax, g[key] + (v - g[key]) * (1 - Math.exp(-dt / TIMING.gripFollowMs)));
     }
-    const rise = Math.max(now.flat - g.flat, now.deep - g.deep);
+    const rise = Math.max(now.flat - Math.max(g.flat, TIMING.touching), now.deep - Math.max(g.deep, TIMING.touching));
     // The grip itself follows the lowest values, this is the average one.
     if (rise < this.thresholds.release) this.shut += (0.5 * (now.flat + now.deep) - this.shut) * 0.25;
     return rise;
@@ -306,53 +312,35 @@ export class HandEngine {
     return this.history.find((s) => t - s.t <= ms)?.bend ?? 9;
   }
 
-  /** Looks for a closed hand swung down or pushed to the camera. */
-  private punch(t: number, vanished: boolean) {
+  /**
+   * An open palm pushed to the camera: the hand quickly gets bigger in the picture.
+   * Nothing else does that, and an open hand never holds anything, so it cannot clash with a grab.
+   */
+  private slap(t: number, vanished: boolean) {
     const h = this.history, now = h[h.length - 1];
-    if (!now?.size || now.py === undefined || now.px === undefined) return;
-    const k = this.thresholds.punch * (vanished ? 0.75 : 1);
-    const recent = h.filter((s) => now.t - s.t <= 230);
-    const back = recent.filter((s) => now.t - s.t >= 60 && now.t - s.t <= 135)[0];
-    if (!back) return;
-    const dt = (now.t - back.t) / 1000;
-    const down = (now.py - back.py!) / now.size / dt, side = Math.abs(now.px - back.px!) / now.size / dt;
-    const top = recent.reduce((a, b) => (b.py! < a.py! ? b : a));
-    // The palm changes its shape while the hand closes, so size counts only after that.
-    const shut = recent.filter((s) => s.t >= this.fistSince + 60);
-    const small = shut.length ? shut.reduce((a, b) => (b.size! < a.size! ? b : a)) : now;
-    const rate = back.t >= this.fistSince + 60 ? Math.log(now.size / back.size!) / dt : 0;
-
-    this.meters.punch = Math.max(down / PUNCH.down, Math.log(now.size / small.size!) / PUNCH.growth, 0) / k;
-    if (this.swing) {
-      const s = this.swing, speed = s.way === 'down' ? down : rate, need = s.way === 'down' ? PUNCH.down : PUNCH.growthRate;
-      s.peak = Math.max(s.peak, speed);
-      if (!s.firedAt && (vanished || speed < s.peak * 0.45)) this.firePunch(t);
-      else if (s.firedAt && speed < need * 0.3 && t - s.firedAt > PUNCH.rearmMs) this.swing = null;
-      return;
-    }
-    const isDown = down > PUNCH.down * k && down > side * 1.2 && (now.py - top.py!) / now.size > PUNCH.travel * k;
-    const isPush = Math.log(now.size / small.size!) > PUNCH.growth * k && rate > PUNCH.growthRate * k;
-    if (!isDown && !isPush) return;
-    // Aim where the swing began: the swing itself drags the cursor away from the target.
-    const from = isDown ? top : small;
-    this.swing = { way: isDown ? 'down' : 'camera', x: from.x, y: from.y, peak: isDown ? down : rate, firedAt: 0 };
-    // An empty fist hits at once. A full one waits, because opening it now would be a throw.
-    if (!this.carrying || vanished) this.firePunch(t);
-  }
-
-  private firePunch(t: number) {
-    const s = this.swing!;
-    s.firedAt = t;
-    this.events.push({ type: 'punch', x: s.x, y: s.y, vx: 0, vy: 0, way: s.way });
+    if (!now?.flat || t < this.slapReadyAt) return;
+    const k = this.thresholds.slap * (vanished ? 0.75 : 1);
+    // Only the unbroken stretch of open-hand frames counts: opening the fingers changes the size too.
+    const run: Sample[] = [];
+    for (let i = h.length - 1; i >= 0 && h[i].flat && now.t - h[i].t <= SLAP.windowMs; i--) run.push(h[i]);
+    if (run.length < 2 || now.t - run[run.length - 1].t < 60) return;
+    const small = run.reduce((a, b) => (b.size! < a.size! ? b : a));
+    // Reaching forward while the fingers draw in is the start of a grab.
+    const drawnIn = now.bend! - small.bend! > SLAP.drawnIn || small.gap! - now.gap! > SLAP.gapShrink;
+    const growth = Math.log(now.size! / small.size!);
+    const rate = slope(run.filter((s) => now.t - s.t <= SLAP.rateMs || s === run[1]));
+    this.meters.slap = drawnIn ? 0 : Math.max(0, growth) / (SLAP.growth * k);
+    if (drawnIn || growth < SLAP.growth * k || rate < SLAP.rate * k) return;
+    this.slapReadyAt = t + SLAP.rearmMs;
+    // Aim where the push began: the push itself drags the cursor away from the target.
+    this.events.push({ type: 'slap', x: small.x, y: small.y, vx: 0, vy: 0 });
   }
 
   private startFist(t: number) {
     // Curling the fingers drags the cursor, so aim where the hand was just before.
     const before = this.history.filter((s) => t - s.t >= 90 && t - s.t < 260).pop();
     this.state = 'fist';
-    this.fistSince = t;
     this.tightest = 0;
-    this.swing = null;
     this.pendingSince = {};
     this.events.push({ type: 'fistStart', x: before?.x ?? this.x, y: before?.y ?? this.y, vx: 0, vy: 0 });
   }
@@ -410,6 +398,17 @@ export class HandEngine {
     this.events.push({ type, x: this.x, y: this.y, ...v, ...(byLoss ? { byLoss } : {}) });
   }
 }
+
+/** Growth per second: a straight line through the logarithm of the size, steadier than two points. */
+function slope(v: Sample[]) {
+  const n = v.length, mt = v.reduce((a, s) => a + s.t, 0) / n, ms = v.reduce((a, s) => a + Math.log(s.size!), 0) / n;
+  let up = 0, down = 0;
+  for (const s of v) { up += (s.t - mt) * (Math.log(s.size!) - ms); down += (s.t - mt) ** 2; }
+  return down ? (up / down) * 1000 : 0;
+}
+
+/** Open enough for a slap: not a pinch and not closing. Relaxed, half bent fingers are fine. */
+const looseOpen = (m: HandMetrics, th: Thresholds) => m.curls[0] < 0.5 && m.fist < 0.35 && m.pinchGap > th.pinchStart + 0.08;
 
 /** Fastest steady movement inside the window, so a hand that brakes on release still throws. */
 export function velocity(history: Sample[], now: number, windowMs: number): { vx: number; vy: number } {

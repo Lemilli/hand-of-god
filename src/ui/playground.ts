@@ -2,13 +2,13 @@ import type { Game } from '../game/game.ts';
 import { DEFAULT_THRESHOLDS, type GestureEvent, type HandEngine, type HandState, type Thresholds } from '../input/gestures.ts';
 import { $ } from './dom.ts';
 
-type Tuned = Pick<Thresholds, 'release' | 'fistStart' | 'punch'>;
+type Tuned = Pick<Thresholds, 'release' | 'fistStart' | 'slap'>;
 const KEY = 'hand-of-god.tuning';
 
-const SLIDERS: { key: keyof Tuned; meter: 'letGo' | 'closed' | 'punch'; name: string; low: string; high: string; min: number; max: number }[] = [
+const SLIDERS: { key: keyof Tuned; meter: 'letGo' | 'closed' | 'slap'; name: string; low: string; high: string; min: number; max: number }[] = [
   { key: 'release', meter: 'letGo', name: '🤏 Let go', low: 'fingers barely part', high: 'wide open', min: 0.06, max: 0.3 },
   { key: 'fistStart', meter: 'closed', name: '✊ Grab all', low: 'half closed hand', high: 'tight fist', min: 0.35, max: 0.8 },
-  { key: 'punch', meter: 'punch', name: '👊 Punch', low: 'light swing', high: 'strong swing', min: 0.5, max: 1.8 },
+  { key: 'slap', meter: 'slap', name: '🖐️ Slap', low: 'light push', high: 'strong push', min: 0.5, max: 1.6 },
 ];
 
 /** What the player set by hand. It wins over the calibration and is remembered on this device. */
@@ -20,13 +20,13 @@ export function loadTuning(): Partial<Tuned> {
 }
 
 const NAMES: Partial<Record<GestureEvent['type'], string>> = {
-  pinchStart: '🤏 pinch', pinchEnd: '🤏 let go', fistStart: '✊ grab all', fistEnd: '✊ let go', punch: '👊 punch', lost: '👀 hand lost',
+  pinchStart: '🤏 pinch', pinchEnd: '🤏 let go', fistStart: '✊ grab all', fistEnd: '✊ let go', slap: '🖐️ slap', lost: '👀 hand lost',
 };
 
 /** Endless practice with live meters: how close each gesture is, and how easy it should be. */
 export class Playground {
   private tuned = loadTuning();
-  private peaks = { letGo: 0, closed: 0, punch: 0 };
+  private peaks = { letGo: 0, closed: 0, slap: 0 };
   private log: string[] = [];
   private spawnIn = 0;
   private game: Game;
@@ -53,7 +53,7 @@ export class Playground {
       row.append(head, bar, range, ends);
       rows.append(row);
     }
-    $('playReset').hidden = !camera;
+    $('playReset').hidden = $('playRecord').hidden = !camera;
     $('playReset').onclick = () => {
       this.tuned = {};
       try { localStorage.removeItem(KEY); } catch { /* private mode */ }
@@ -72,8 +72,7 @@ export class Playground {
       const name = NAMES[e.type];
       if (!name) continue;
       const speed = Math.hypot(e.vx, e.vy);
-      const extra = e.type === 'punch' && e.way ? (e.way === 'down' ? ', down' : ', at the camera')
-        : e.type === 'pinchEnd' || e.type === 'fistEnd' ? `${speed > 0.35 ? `, throw ${speed.toFixed(1)}` : ', drop'}${e.byLoss ? ' (hand lost)' : ''}` : '';
+      const extra = e.type === 'pinchEnd' || e.type === 'fistEnd' ? `${speed > 0.35 ? `, throw ${speed.toFixed(1)}` : ', drop'}${e.byLoss ? ' (hand lost)' : ''}` : '';
       this.log.unshift(name + extra);
     }
     this.log.length = Math.min(this.log.length, 5);
@@ -81,9 +80,9 @@ export class Playground {
   }
 
   update(dt: number, s: HandState) {
-    const now = s.present ? this.engine.meters : { letGo: 0, closed: 0, punch: 0 };
+    const now = s.present ? this.engine.meters : { letGo: 0, closed: 0, slap: 0 };
     for (const { meter } of SLIDERS) {
-      // Fast peaks stay visible for a moment, otherwise a punch cannot be read.
+      // Fast peaks stay visible for a moment, otherwise a slap cannot be read.
       this.peaks[meter] = Math.max(now[meter], this.peaks[meter] - dt * 1.6);
       const el = document.getElementById(`gauge-${meter}`);
       if (!el) continue;
