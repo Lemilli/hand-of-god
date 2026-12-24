@@ -350,7 +350,7 @@ function step(dt: number, now: number) {
 
   if (playing) {
     const w = waveAt(game.clock), left = Math.ceil(DAWN - game.clock);
-    const label = scene === 'over' ? (game.housesStanding ? 'Sunrise' : 'Night') : left <= 15 ? `Dawn in ${Math.max(0, left)} s` : w.resting ? 'Rest your hand' : `Wave ${w.index + 1} of 3`;
+    const label = scene === 'over' ? (game.housesStanding ? 'Sunrise' : 'Night') : left <= 15 ? `Dawn in ${Math.max(0, left)} s` : w.resting ? (game.clock < 5 ? 'Get ready' : 'Rest your hand') : `Wave ${w.index + 1} of 3`;
     const key = `${game.tally.score}|${label}|${game.world.houses.map((h) => +(h.hp > 0)).join('')}`;
     if (key !== hud) {
       hud = key;

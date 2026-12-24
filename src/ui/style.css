@@ -61,3 +61,5 @@ button.ghost { background: rgba(255, 255, 255, .16); color: inherit; box-shadow:
 @keyframes float { 0% { transform: translate(-50%, 0) scale(.4) rotate(-6deg); opacity: 0; } 18% { transform: translate(-50%, -16px) scale(1.18) rotate(3deg); opacity: 1; } 70% { opacity: 1; } 100% { transform: translate(-50%, -76px) scale(1); opacity: 0; } }
 @keyframes banner { 0% { opacity: 0; transform: scale(.5); } 14% { opacity: 1; transform: scale(1.08); } 22%, 75% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: translateY(-20px); } }
 @keyframes nudge { 50% { transform: translateY(-6px) scale(1.06); } }
+
+.card button:not(.main) { background: #f3e7cd; }

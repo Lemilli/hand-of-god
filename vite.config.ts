@@ -61,6 +61,8 @@ export default defineConfig(({ mode }) => {
   const phone = mode === 'phone';
   return {
     base: './',
+    // Separate caches, so `dev` and `phone` can run at the same time.
+    cacheDir: phone ? 'node_modules/.vite-phone' : 'node_modules/.vite',
     plugins: [mediapipeWasm(), ...(phone ? [basicSsl({ name: 'hand-of-god' }), phoneQr()] : [])],
     server: { port: phone ? 5174 : 5173, host: phone ? true : 'localhost', open: false },
     worker: { format: 'es' },
