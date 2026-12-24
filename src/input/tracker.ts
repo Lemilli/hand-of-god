@@ -97,7 +97,7 @@ export class Tracker {
     this.lastFrameAt = this.lastResultAt = 0;
     const mine = ++this.generation;
     let lastTime = -1;
-    const byFrame = 'requestVideoFrameCallback' in video;
+    const byFrame = Boolean((video as Partial<HTMLVideoElement>).requestVideoFrameCallback);
     const loop = () => {
       if (mine !== this.generation) return;
       if (byFrame) video.requestVideoFrameCallback(loop); else requestAnimationFrame(loop);

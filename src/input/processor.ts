@@ -54,8 +54,8 @@ export class HandProcessor {
   private constructor(landmarker: HandLandmarker) { this.landmarker = landmarker; }
 
   static async create(base: string, delegate: Delegate): Promise<HandProcessor> {
-    // The module build of the WASM loader also works inside a module worker.
-    const files = await FilesetResolver.forVisionTasks(`${base}mediapipe`, true);
+    // A module worker needs the module build of the WASM loader, a page needs the classic one.
+    const files = await FilesetResolver.forVisionTasks(`${base}mediapipe`, typeof document === 'undefined');
     const landmarker = await HandLandmarker.createFromOptions(files, {
       baseOptions: { modelAssetPath: `${base}models/hand_landmarker.task`, delegate },
       canvas: delegate === 'GPU' ? makeCanvas(1, 1) : undefined,

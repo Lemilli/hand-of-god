@@ -1,0 +1,88 @@
+import { DEFAULT_THRESHOLDS } from '../input/gestures.ts';
+import { measureHand } from '../input/metrics.ts';
+import { type Delegate, HandProcessor } from '../input/processor.ts';
+import { Tracker } from '../input/tracker.ts';
+import { FakeCamera, type FakePose } from './fakeCamera.ts';
+
+/** Developer page: open /bench.html while the dev server runs. Uses a drawn hand, not a person. */
+const cam = new FakeCamera();
+document.body.append(cam.canvas);
+const out = document.querySelector('pre')!;
+const log = (s: string) => { out.textContent += `${s}\n`; };
+const POSES: Record<string, Partial<FakePose>> = { open: { fist: 0, pinch: 0 }, pinch: { fist: 0, pinch: 1 }, fist: { fist: 1, pinch: 0 } };
+
+function name(m: ReturnType<typeof measureHand>) {
+  if (m.fist > DEFAULT_THRESHOLDS.fistStart) return 'fist';
+  if (m.pinchGap < DEFAULT_THRESHOLDS.pinchStart) return 'pinch';
+  return 'open';
+}
+
+async function accuracy(delegate: Delegate) {
+  const p = await HandProcessor.create('/', delegate);
+  let t = 100;
+  const rows: Record<string, unknown>[] = [];
+  for (const brighten of [false, true]) {
+    p.brighten = brighten;
+    for (const light of [1, 0.3, 0.15, 0.08, 0.05, 0.03]) {
+      const row: Record<string, unknown> = { brighten, light };
+      for (const [pose, set] of Object.entries(POSES)) {
+        let found = 0, right = 0;
+        const gaps: number[] = [], fists: number[] = [];
+        const N = 24;
+        for (let i = 0; i < N; i++) {
+          const a = (i / N) * Math.PI * 2;
+          Object.assign(cam.pose, { ...set, light, noise: light < 1 ? 0.035 : 0.01, x: 0.5 + Math.cos(a) * 0.12, y: 0.5 + Math.sin(a) * 0.08, roll: Math.sin(a * 2) * 0.3, left: i % 2 > 0 && false });
+          cam.draw();
+          const bmp = await createImageBitmap(cam.canvas);
+          const r = p.process(bmp, 640, 480, (t += 33), false);
+          bmp.close();
+          if (i < 4) continue;
+          if (r.frame) {
+            found++;
+            const m = measureHand(r.frame);
+            gaps.push(m.pinchGap); fists.push(m.fist);
+            if (name(m) === pose) right++;
+          }
+        }
+        const avg = (v: number[]) => (v.length ? +(v.reduce((x, y) => x + y, 0) / v.length).toFixed(2) : null);
+        row[pose] = `found ${found}/20, right ${right}/20, gap ${avg(gaps)}, fist ${avg(fists)}`;
+      }
+      rows.push(row);
+      log(JSON.stringify(row));
+    }
+  }
+  p.close();
+  return rows;
+}
+
+async function speed(thread: 'worker' | 'page', delegate: Delegate) {
+  Object.assign(cam.pose, { ...POSES.open, light: 1, noise: 0.01, x: 0.5, y: 0.5, roll: 0 });
+  const tr = new Tracker();
+  await tr.init({ thread, delegate });
+  const v = document.createElement('video');
+  v.muted = true; v.srcObject = cam.canvas.captureStream(30);
+  // captureStream only sends a frame when the canvas is drawn.
+  const kick = setInterval(() => cam.draw(), 33);
+  await v.play();
+  clearInterval(kick);
+  let worst = 0, last = performance.now(), slow = 0, n = 0;
+  const stop = performance.now() + 5000;
+  tr.attach(v);
+  await new Promise<void>((done) => {
+    const loop = () => {
+      const now = performance.now();
+      worst = Math.max(worst, now - last); if (now - last > 20) slow++; n++; last = now;
+      cam.draw();
+      if (now > stop) done(); else requestAnimationFrame(loop);
+    };
+    loop();
+  });
+  tr.detach();
+  const { inferMs, totalMs, latencyMs, cameraFps, resultFps, frames, framesWithHand } = tr.stats;
+  const r = { thread, delegate, inferMs, totalMs, latencyMs, cameraFps, resultFps, frames, framesWithHand, pageFrames: n, slowPageFrames: slow, worstPageFrameMs: worst };
+  log(JSON.stringify(r, (_, x) => (typeof x === 'number' ? +x.toFixed(1) : x)));
+  return r;
+}
+
+Object.assign(window, { bench: { cam, accuracy, speed, HandProcessor, measureHand } });
+log('ready');
