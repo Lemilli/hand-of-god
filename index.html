@@ -1,1 +1,60 @@
-<!doctype html><html><body></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#1c3266" />
+    <meta name="description" content="Your real hand is the hand of a god. Grab, throw and smash to protect a tiny village." />
+    <title>Hand of God</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🖐️</text></svg>" />
+    <link rel="stylesheet" href="/src/ui/style.css" />
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div id="popups"></div>
+    <div id="spot" hidden>👇</div>
+
+    <div id="hud" hidden>
+      <div class="top">
+        <div class="houses" id="houses" aria-label="Houses left"></div>
+        <div class="night"><div class="track"><div class="fill" id="nightFill"></div><span class="sun">☀️</span></div><div class="label" id="nightLabel"></div></div>
+        <div class="score"><b id="score">0</b></div>
+      </div>
+      <button id="smash" class="smash" hidden>✊<small>SMASH</small></button>
+    </div>
+
+    <div id="banner"></div>
+    <div id="hint" role="status"></div>
+
+    <div id="lesson" hidden>
+      <div class="lesson-icon" id="lessonIcon"></div>
+      <div><h2 id="lessonTitle"></h2><p id="lessonText"></p><div class="bar"><i id="lessonBar"></i></div></div>
+      <button id="skip" class="ghost">Skip</button>
+    </div>
+
+    <div id="eye" hidden>
+      <div class="view"><video id="video" playsinline muted></video><canvas id="bones"></canvas></div>
+      <div class="sees" id="sees">Camera sees: nothing</div>
+    </div>
+
+    <div id="tools" hidden>
+      <button id="btnPause" title="Pause (P)">⏸</button>
+      <button id="btnSound" title="Sound (S)">🔊</button>
+      <button id="btnFlip" title="Front / rear camera" hidden>🔄</button>
+      <button id="btnDebug" title="Debug panel (D)">🛠</button>
+    </div>
+
+    <div id="debug" hidden>
+      <pre id="debugText"></pre>
+      <div class="row">
+        <button id="dbgReset">Reset counters</button><button id="dbgCopy">Copy report</button>
+        <button id="dbgLight"></button><button id="dbgLook"></button><button id="dbgRecord">Record points 10 s</button>
+      </div>
+    </div>
+
+    <div id="panel" class="panel">
+      <div class="card" id="card"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

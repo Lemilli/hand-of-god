@@ -87,7 +87,7 @@ export class PointerInput {
     const v = velocity(this.history, t, 90);
     return {
       present: this.present, gesture: this.present ? this.gesture : 'none', x: this.x, y: this.y,
-      vx: v.vx, vy: v.vy, metrics: null, frame: null, lostFor: 0,
+      vx: v.vx, vy: v.vy, metrics: null, frame: null, anchor: { x: 0, y: 0 }, lostFor: 0,
     };
   }
 

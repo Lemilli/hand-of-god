@@ -73,6 +73,8 @@ export interface HandState {
   vx: number; vy: number;
   metrics: HandMetrics | null;
   frame: HandFrame | null;
+  /** Cursor point inside the camera image, 0..1, not mirrored. */
+  anchor: { x: number; y: number };
   /** ms since the last frame with a hand. */
   lostFor: number;
 }
@@ -107,6 +109,7 @@ export class HandEngine {
   private pendingSince: Partial<Record<'pinch' | 'fist' | 'release' | 'unfist', number>> = {};
   private jump: Sample | null = null;
   private autoSize = 0;
+  private anchor = { x: 0.5, y: 0.5 };
 
   /** Feed every camera result. Pass null when no hand was found. */
   ingest(frame: HandFrame | null, t: number) {
@@ -243,6 +246,7 @@ export class HandEngine {
     const box = reachBox(cal, f.aspect);
     const ix = m.palm.x + (this.offset.x * m.size) / f.aspect;
     const iy = m.palm.y + this.offset.y * m.size;
+    this.anchor = { x: ix, y: iy };
     const u = (ix - box.x0) / (box.x1 - box.x0);
     const v = (iy - box.y0) / (box.y1 - box.y0);
     return { x: clamp(this.mirror ? 1 - u : u, -0.05, 1.05), y: clamp(v, -0.05, 1.05) };
@@ -260,7 +264,7 @@ export class HandEngine {
       x: clamp(this.x + this.vx * lead * trust, -0.05, 1.05),
       y: clamp(this.y + this.vy * lead * trust, -0.05, 1.05),
       vx: this.vx, vy: this.vy,
-      metrics: this.metrics, frame: this.frame,
+      metrics: this.metrics, frame: this.frame, anchor: this.anchor,
       lostFor: this.present ? age : Infinity,
     };
   }

@@ -1,0 +1,372 @@
+import * as THREE from 'three';
+import { Game } from './game/game.ts';
+import { DAWN, waveAt } from './game/waves.ts';
+import { Camera, CAMERA_ERROR_TEXT, CameraFailure } from './input/camera.ts';
+import { HandEngine, type HandState } from './input/gestures.ts';
+import { cameraHint } from './input/hints.ts';
+import { BONES, type HandFrame } from './input/landmarks.ts';
+import { PointerInput } from './input/pointer.ts';
+import type { Crop, ProcessResult } from './input/processor.ts';
+import { Tracker } from './input/tracker.ts';
+import { Debug } from './ui/debug.ts';
+import { $, banner, card, popup } from './ui/dom.ts';
+import { type InputMode, Tutorial } from './ui/tutorial.ts';
+
+const stage = $<HTMLCanvasElement>('stage');
+const gl = new THREE.WebGLRenderer({ canvas: stage, antialias: true, stencil: true, powerPreference: 'high-performance' });
+gl.toneMapping = THREE.ACESFilmicToneMapping;
+gl.toneMappingExposure = 1.05;
+gl.shadowMap.enabled = true;
+gl.shadowMap.type = THREE.PCFShadowMap;
+
+const game = await Game.create();
+const camera = new Camera($<HTMLVideoElement>('video'));
+const tracker = new Tracker();
+const engine = new HandEngine();
+const pointer = new PointerInput(stage);
+const debug = new Debug();
+const touchDevice = matchMedia('(pointer: coarse)').matches;
+
+let input: InputMode = touchDevice ? 'touch' : 'mouse';
+let scene: 'menu' | 'loading' | 'lesson' | 'night' | 'over' = 'menu';
+let paused = false;
+let lesson: Tutorial | null = null;
+let lastResult: ProcessResult | null = null;
+let crop: Crop | null = null;
+let recording: HandFrame[] | null = null;
+let pixelRatio = Math.min(devicePixelRatio, 2);
+
+// ------------------------------------------------------------------ camera
+
+tracker.onResult = (r, t) => {
+  lastResult = r;
+  engine.mirror = camera.facing === 'user';
+  engine.ingest(r.frame, t);
+  if (r.crop) { game.hand.setPhoto(r.crop); crop = r.cropRect; }
+  if (r.frame && recording) recording.push(r.frame);
+  drawBones(r.frame);
+};
+camera.onEnded = () => { if (input === 'camera') cameraProblem('The camera was disconnected. Reconnect it, or play with mouse or touch right now.'); };
+
+function drawBones(f: HandFrame | null) {
+  const c = $<HTMLCanvasElement>('bones'), v = camera.video, w = v.videoWidth, h = v.videoHeight;
+  if (!w) return;
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = c.getContext('2d')!;
+  g.clearRect(0, 0, w, h);
+  if (!f) return;
+  g.lineWidth = w / 70; g.lineCap = 'round'; g.strokeStyle = '#ffcf4a'; g.fillStyle = '#fff';
+  g.beginPath();
+  for (const [a, b] of BONES) { g.moveTo(f.lm[a].x * w, f.lm[a].y * h); g.lineTo(f.lm[b].x * w, f.lm[b].y * h); }
+  g.stroke();
+  for (const p of f.lm) { g.beginPath(); g.arc(p.x * w, p.y * h, w / 85, 0, 7); g.fill(); }
+}
+
+async function startCamera(facing: 'user' | 'environment' = camera.facing) {
+  scene = 'loading';
+  game.sound.unlock();
+  card({ title: 'Waking up', busy: true, text: 'Allow the camera when the browser asks. The video never leaves this device.' });
+  try {
+    const model = tracker.init();
+    model.catch(() => {});
+    await camera.open(facing);
+    card({ title: 'Almost there', busy: true, text: 'Loading hand recognition. This happens once.' });
+    await model;
+  } catch (e) {
+    camera.close();
+    cameraProblem(e instanceof CameraFailure ? CAMERA_ERROR_TEXT[e.kind] : 'Hand recognition did not start on this device. You can play with mouse or touch.');
+    return;
+  }
+  // The player may have picked the mouse while the camera was starting.
+  if (scene !== 'loading') { camera.close(); return; }
+  setInput('camera');
+  tracker.attach(camera.video);
+  startLesson();
+}
+
+function cameraProblem(warn: string) {
+  scene = 'menu';
+  lesson = null;
+  setInput(touchDevice ? 'touch' : 'mouse');
+  game.calm();
+  card({
+    title: 'No camera, no problem', warn,
+    buttons: [{ label: touchDevice ? 'Play with touch' : 'Play with mouse', main: true, run: startPointer }, { label: 'Try the camera again', run: () => void startCamera() }],
+  });
+}
+
+function setInput(mode: InputMode) {
+  input = mode;
+  const cam = mode === 'camera';
+  if (!cam) { tracker.detach(); camera.close(); game.hand.forgetPhoto(); crop = null; }
+  engine.drain(); pointer.drain();
+  game.hand.reset();
+  game.reach = cam ? 1.55 : mode === 'touch' ? 1.5 : 1.15;
+  $('eye').hidden = !cam;
+  $('btnFlip').hidden = !(cam && touchDevice);
+  for (const el of [$('video'), $('bones')]) el.classList.toggle('mirror', camera.facing === 'user');
+}
+
+function startPointer() {
+  game.sound.unlock();
+  setInput(touchDevice ? 'touch' : 'mouse');
+  startLesson();
+}
+
+// ------------------------------------------------------------------ flow
+
+function menu() {
+  scene = 'menu'; paused = false; lesson = null;
+  game.calm();
+  setInput(touchDevice ? 'touch' : 'mouse');
+  card({
+    title: 'Hand of God',
+    text: 'Your hand floats over a tiny village. Grab, throw and smash until the sun comes up.',
+    buttons: [
+      { label: '🖐️ Play with my hand', main: true, run: () => void startCamera() },
+      { label: touchDevice ? '👆 Play with touch' : '🖱️ Play with mouse', run: startPointer },
+    ],
+    small: 'The camera is optional. Video stays on this device: it is not saved and not sent anywhere.',
+  });
+}
+
+function startLesson() {
+  card(null);
+  scene = 'lesson'; paused = false;
+  game.practice();
+  const box = $('lesson');
+  lesson = new Tutorial(game, input === 'camera' ? engine : null);
+  const show = () => {
+    const s = lesson?.step;
+    if (!s) return;
+    box.classList.remove('done');
+    $('lessonIcon').textContent = s.icon;
+    $('lessonTitle').textContent = s.title[input];
+    $('lessonText').textContent = s.text[input];
+  };
+  lesson.onStep = show;
+  lesson.onPraise = () => { box.classList.add('done'); $('lessonTitle').textContent = ['Yes!', 'Nice!', 'Divine!'][Math.floor(Math.random() * 3)]; };
+  show();
+}
+
+function startNight() {
+  card(null);
+  scene = 'night'; paused = false; lesson = null;
+  game.startNight();
+  banner('Night falls');
+}
+
+function setPaused(on: boolean) {
+  if (scene !== 'night' && scene !== 'lesson') return;
+  paused = on;
+  if (!on) { card(null); return; }
+  const cam = input === 'camera';
+  card({
+    title: 'Paused', text: 'Shake your hand loose. The village can wait.',
+    buttons: [
+      { label: 'Continue', main: true, run: () => setPaused(false) },
+      { label: 'Restart the night', run: startNight },
+      cam ? { label: touchDevice ? 'Switch to touch' : 'Switch to mouse', run: () => { setInput(touchDevice ? 'touch' : 'mouse'); setPaused(false); } }
+        : { label: 'Switch to the camera', run: () => void startCamera() },
+      { label: cam ? 'Calibrate and practise again' : 'Practise again', run: startLesson },
+    ],
+  });
+}
+
+game.onPopup = (text, at, kind) => { const p = game.screenOf(at); popup(text, p.x, p.y, kind); };
+game.onNews = (n) => {
+  lesson?.news(n);
+  if (n.type === 'wave') banner(['First wave', 'They brought friends', 'Last wave!'][n.index]);
+  if (n.type === 'rest') banner('Rest your hand');
+  if (n.type === 'over') {
+    scene = 'over';
+    banner(n.won ? 'Sunrise!' : 'The village is gone');
+    const t = game.tally;
+    setTimeout(() => {
+      if (scene !== 'over') return;
+      card({
+        title: n.won ? 'The village lives' : 'The night won', stars: n.stars,
+        nums: [[`Score`, String(t.score)], ['Into the sea', String(t.splashed)], ['Smashed', String(t.squashed)], ['Longest throw', `${t.longest} m`], ['Best combo', `x${t.bestCombo}`], ['Houses saved', `${game.housesStanding}/5`]],
+        buttons: [{ label: 'Play again', main: true, run: startNight }, { label: 'Menu', run: menu }],
+      });
+    }, 2300);
+  }
+};
+
+// ------------------------------------------------------------------ controls
+
+pointer.canGrab = (x, y) => scene !== 'over' && !!game.pick(x, y);
+$('btnPause').onclick = () => setPaused(!paused);
+$('btnSound').onclick = () => toggleSound();
+$('btnFlip').onclick = async () => {
+  tracker.detach();
+  try { await camera.open(camera.facing === 'user' ? 'environment' : 'user'); }
+  catch (e) { cameraProblem(e instanceof CameraFailure ? CAMERA_ERROR_TEXT[e.kind] : CAMERA_ERROR_TEXT.other); return; }
+  engine.calibration = null;
+  setInput('camera');
+  tracker.attach(camera.video);
+};
+$('btnDebug').onclick = () => toggleDebug();
+$('skip').onclick = startNight;
+$('smash').addEventListener('pointerdown', (e) => { e.stopPropagation(); pointer.smash(); });
+stage.addEventListener('pointerdown', () => {
+  game.sound.unlock();
+  if (input === 'camera' && !paused) flashHint(touchDevice ? 'Pause to switch to touch.' : 'Press M to switch to the mouse.');
+});
+
+function toggleSound() { game.sound.setMuted(!game.sound.muted); $('btnSound').textContent = game.sound.muted ? '🔇' : '🔊'; }
+function toggleDebug() { $('debug').hidden = !$('debug').hidden; }
+
+addEventListener('keydown', (e) => {
+  if (e.repeat || e.metaKey || e.ctrlKey) return;
+  if (e.code === 'KeyD' || e.code === 'Backquote') toggleDebug();
+  else if (e.code === 'KeyP' || e.code === 'Escape') setPaused(!paused);
+  else if (e.code === 'KeyS') toggleSound();
+  else if (e.code === 'KeyC' && input === 'camera' && (scene === 'night' || scene === 'lesson')) startLesson();
+  else if (e.code === 'KeyR' && (scene === 'night' || (scene === 'over' && !$('panel').hidden))) startNight();
+  else if (e.code === 'KeyM' && input === 'camera' && (scene === 'night' || scene === 'lesson')) { setInput('mouse'); if (scene === 'lesson') startLesson(); }
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) { setPaused(true); game.sound.suspend(); } });
+
+const labels = () => {
+  $('dbgLight').textContent = `Brighten: ${tracker.brighten ? 'on' : 'off'}`;
+  $('dbgLook').textContent = `Hand: ${game.hand.look === 'photo' ? 'real' : 'clay'}`;
+};
+labels();
+const cameraInfo = () => `${camera.video.videoWidth}x${camera.video.videoHeight} ${camera.facing === 'user' ? 'front' : 'rear'}`;
+const report = (s: HandState) => debug.text(input, s, engine, tracker, lastResult, cameraInfo());
+$('dbgReset').onclick = () => debug.reset(tracker);
+$('dbgLight').onclick = () => { tracker.brighten = !tracker.brighten; labels(); };
+$('dbgLook').onclick = () => { game.hand.look = game.hand.look === 'photo' ? 'clay' : 'photo'; tracker.wantCrop = game.hand.look === 'photo'; labels(); };
+$('dbgCopy').onclick = async () => {
+  const text = `${report(current(performance.now()))}\nbrowser     ${navigator.userAgent}`;
+  try { await navigator.clipboard.writeText(text); flashHint('Report copied.'); } catch { flashHint('Copy is not allowed here.'); }
+};
+// Saves only the 21 points of each frame, never the picture. Such files can become test fixtures.
+$('dbgRecord').onclick = () => {
+  if (recording || input !== 'camera') { flashHint('Turn the camera on first.'); return; }
+  recording = [];
+  flashHint('Recording hand points for 10 seconds.');
+  setTimeout(() => {
+    const round = (_: string, v: unknown) => (typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(recording, round)], { type: 'application/json' }));
+    a.download = 'hand-points.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    recording = null;
+  }, 10000);
+};
+
+// ------------------------------------------------------------------ hints
+
+let hintId = '', hintSince = 0, flashUntil = 0;
+const shownAt: Record<string, number> = {};
+function flashHint(text: string) { flashUntil = performance.now() + 2500; const h = $('hint'); h.textContent = text; h.className = 'show'; }
+
+function updateHint(now: number, s: HandState) {
+  if (now < flashUntil) return;
+  const el = $('hint');
+  const hint = input === 'camera' && !paused && (scene === 'night' || scene === 'lesson') ? cameraHint(s, lastResult?.light ?? 'good') : null;
+  if (!hint) { hintId = ''; el.className = ''; return; }
+  if (hint.id !== hintId) { hintId = hint.id; hintSince = now; }
+  const wait = hint.urgent ? 800 : 1300;
+  // Gentle hints show for 5 s and then stay quiet for a while.
+  const fresh = hint.urgent || now - (shownAt[hint.id] ?? -1e9) < 5000 || now - (shownAt[hint.id] ?? -1e9) > 30000;
+  if (now - hintSince < wait || !fresh) { el.className = ''; return; }
+  if (now - (shownAt[hint.id] ?? -1e9) > 30000) shownAt[hint.id] = now;
+  el.textContent = hint.text;
+  el.className = hint.urgent ? 'show urgent' : 'show';
+}
+
+// ------------------------------------------------------------------ loop
+
+function resize() {
+  gl.setPixelRatio(pixelRatio);
+  gl.setSize(innerWidth, innerHeight, false);
+  game.resize(innerWidth, innerHeight);
+}
+addEventListener('resize', resize);
+resize();
+
+const current = (now: number) => (input === 'camera' ? engine.sample(now) : pointer.sample(now));
+const SEES: Record<string, string> = { none: '👀 no hand', open: '🖐️ open hand', relaxed: '👋 hand', pinch: '🤏 pinch', fist: '✊ fist' };
+let last = performance.now(), slowFrames = 0, hud = '';
+
+function frame(now: number) {
+  requestAnimationFrame(frame);
+  const dtMs = now - last;
+  last = now;
+  step(Math.min(0.05, dtMs / 1000), now);
+  debug.frame(dtMs, performance.now() - now);
+  // Slow device: draw fewer pixels.
+  slowFrames = dtMs > 24 && dtMs < 200 && !paused ? slowFrames + 1 : Math.max(0, slowFrames - 0.5);
+  if (slowFrames > 60 && pixelRatio > 1) { pixelRatio = Math.max(1, pixelRatio * 0.8); slowFrames = 0; resize(); }
+}
+
+function step(dt: number, now: number) {
+  const s = current(now);
+  const events = input === 'camera' ? engine.drain() : pointer.drain();
+  for (const e of events) { if (e.type === 'lost') debug.losses++; if (e.type === 'pinchEnd' && e.byLoss) debug.drops++; }
+  if (input !== 'camera' && scene !== 'lesson' && scene !== 'night') s.present = false;
+
+  if (!paused) {
+    // Without a hand the world waits: losing the camera must not lose the round.
+    const lost = input === 'camera' && scene === 'night' && (!s.present || s.lostFor > 900);
+    game.timeScale += ((lost ? 0.08 : 1) - game.timeScale) * Math.min(1, dt * 8);
+    game.update(dt, s, events, engine.mirror, input === 'camera' ? crop : null);
+    lesson?.update(dt, s);
+    if (lesson?.done) startNight();
+  }
+  game.render(gl);
+
+  const playing = scene === 'night' || scene === 'over';
+  $('hud').hidden = !(playing || scene === 'lesson');
+  $('smash').hidden = !(input === 'touch' && (scene === 'night' || scene === 'lesson'));
+  $('tools').hidden = scene === 'loading';
+  $('btnPause').hidden = scene === 'menu' || scene === 'over';
+  $('lesson').hidden = scene !== 'lesson' || paused;
+  if (lesson) $('lessonBar').style.width = `${Math.round(lesson.progress * 100)}%`;
+  document.querySelector<HTMLElement>('#hud .top')!.hidden = !playing;
+  const spot = scene === 'lesson' && !paused ? lesson?.spot : null;
+  $('spot').hidden = !spot;
+  if (spot) { const p = game.screenOf(new THREE.Vector3(spot.x, spot.y, spot.z)); $('spot').style.left = `${p.x * 100}%`; $('spot').style.top = `${p.y * 100}%`; }
+
+  if (playing) {
+    const w = waveAt(game.clock), left = Math.ceil(DAWN - game.clock);
+    const label = left <= 15 ? `Dawn in ${Math.max(0, left)} s` : w.resting ? 'Rest your hand' : `Wave ${w.index + 1} of 3`;
+    const key = `${game.tally.score}|${label}|${game.world.houses.map((h) => +(h.hp > 0)).join('')}`;
+    if (key !== hud) {
+      hud = key;
+      $('score').textContent = String(game.tally.score);
+      $('nightLabel').textContent = label;
+      $('houses').replaceChildren(...game.world.houses.map((h) => { const e = document.createElement('span'); e.textContent = '🏠'; if (h.hp <= 0) e.className = 'lost'; return e; }));
+    }
+    $('nightFill').style.width = `${Math.min(100, (game.clock / DAWN) * 100)}%`;
+  }
+  if (input === 'camera') {
+    const el = $('sees'), g = s.present ? s.gesture : 'none';
+    const text = `Camera sees: ${SEES[g]}`;
+    if (el.textContent !== text) { el.textContent = text; el.className = `sees ${g}`; }
+  }
+  updateHint(now, s);
+  debug.show(now, () => report(s));
+}
+
+// ------------------------------------------------------------------ developer helpers
+
+if (import.meta.env.DEV) {
+  Object.assign(window, { god: { game, engine, tracker, pointer, camera, debug, step, startNight, startLesson, get lesson() { return lesson; }, get scene() { return scene; } } });
+  const { MouseBot } = await import('./dev/mouseBot.ts');
+  Object.assign(window, { bot: new MouseBot(game, stage) });
+  // ?fake replaces the webcam with a drawn hand, see src/dev/fakeCamera.ts
+  if (new URLSearchParams(location.search).has('fake')) {
+    const { FakeCamera } = await import('./dev/fakeCamera.ts');
+    const fake = new FakeCamera();
+    camera.source = async () => fake.stream();
+    Object.assign(window, { fake });
+  }
+}
+
+menu();
+requestAnimationFrame((t) => { last = t; frame(t); });

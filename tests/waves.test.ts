@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import { buildNight, DAWN, outcome, stars, waveAt, WAVES } from '../src/game/waves.ts';
+
+describe('night', () => {
+  it('is the same for the same seed and different for another', () => {
+    expect(buildNight(5)).toEqual(buildNight(5));
+    expect(buildNight(5)).not.toEqual(buildNight(6));
+  });
+
+  it('gets harder and leaves pauses for the arm', () => {
+    for (let seed = 1; seed < 50; seed++) {
+      const n = buildNight(seed);
+      expect(n.length).toBe(WAVES.reduce((s, w) => s + w.count, 0));
+      const rate = WAVES.map((w, i) => n.filter((s) => s.wave === i).length / (w.to - w.from));
+      expect(rate[1]).toBeGreaterThan(rate[0]);
+      expect(rate[2]).toBeGreaterThan(rate[1]);
+      for (let i = 1; i < WAVES.length; i++) {
+        const lastOfPrev = Math.max(...n.filter((s) => s.wave === i - 1).map((s) => s.t));
+        const first = Math.min(...n.filter((s) => s.wave === i).map((s) => s.t));
+        expect(first - lastOfPrev).toBeGreaterThan(7);
+      }
+      expect(Math.max(...n.map((s) => s.t))).toBeLessThan(DAWN - 10);
+      expect(n.find((s) => s.wave === 1)!.kind).not.toBe('brute');
+    }
+  });
+
+  it('lasts two to three minutes', () => {
+    expect(DAWN).toBeGreaterThanOrEqual(120);
+    expect(DAWN).toBeLessThanOrEqual(180);
+  });
+
+  it('ends correctly', () => {
+    expect(outcome(10, 5)).toBe('playing');
+    expect(outcome(10, 0)).toBe('lost');
+    expect(outcome(DAWN, 1)).toBe('won');
+    expect(outcome(DAWN, 0)).toBe('lost');
+    expect([stars(5, 5), stars(3, 5), stars(1, 5), stars(0, 5)]).toEqual([3, 2, 1, 0]);
+  });
+
+  it('knows when the player can rest', () => {
+    expect(waveAt(20)).toEqual({ index: 0, resting: false });
+    expect(waveAt(38).resting).toBe(true);
+    expect(waveAt(100)).toEqual({ index: 2, resting: false });
+  });
+});

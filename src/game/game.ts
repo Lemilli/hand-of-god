@@ -1,0 +1,791 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import * as THREE from 'three';
+import type { GestureEvent, HandState } from '../input/gestures.ts';
+import type { Crop } from '../input/processor.ts';
+import { Sound } from './audio.ts';
+import { Creature, type Kind } from './creature.ts';
+import { Fx } from './fx.ts';
+import { HandView, SLAM_FALL } from './handView.ts';
+import { buildNight, DAWN, outcome, type Spawn, stars, waveAt } from './waves.ts';
+import { groundY, type House, ISLAND, SHORE, TOWER, World } from './world.ts';
+
+const STEP = 1 / 60;
+const GRAVITY = 24;
+const HOVER = 1.02;
+const CARRY = 2.5;
+const SLAM = { kill: 1.6, push: 3.7, cooldown: 0.42 };
+const VILLAGERS = 7;
+const POINTS: Record<Kind, number> = { villager: 0, grunt: 10, runner: 15, brute: 40 };
+
+export type GameNews =
+  | { type: 'lift' | 'guard' | 'repair' | 'splash' | 'squash'; enemy: boolean }
+  | { type: 'wave'; index: number }
+  | { type: 'rest' }
+  | { type: 'houseLost'; left: number }
+  | { type: 'over'; won: boolean; stars: number };
+
+export interface Tally { score: number; splashed: number; squashed: number; bowled: number; longest: number; bestCombo: number }
+const zero = (): Tally => ({ score: 0, splashed: 0, squashed: 0, bowled: 0, longest: 0, bestCombo: 0 });
+
+interface Rock { mesh: THREE.Mesh; from: THREE.Vector3; target: Creature; age: number }
+
+/** The whole simulation. It gets a cursor and gesture events and does not care where they come from. */
+export class Game {
+  mode: 'calm' | 'practice' | 'night' | 'over' = 'calm';
+  world = new World();
+  fx: Fx;
+  sound = new Sound();
+  hand: HandView;
+  camera = new THREE.PerspectiveCamera(30, 1, 1, 260);
+  creatures: Creature[] = [];
+  clock = 0;
+  tally = zero();
+  onNews: ((n: GameNews) => void) | null = null;
+  onPopup: ((text: string, at: THREE.Vector3, kind: 'good' | 'big' | 'bad' | 'info') => void) | null = null;
+  /** Bigger for the camera hand and for fingers, smaller for the exact mouse. */
+  reach = 1.35;
+  candidate: Creature | null = null;
+  heldOne: Creature | null = null;
+  /** Used when the camera loses the hand: time almost stops, so the player is not punished. */
+  timeScale = 1;
+  private physics: RAPIER.World;
+  private houseBodies: RAPIER.Collider[] = [];
+  private night: Spawn[] = [];
+  private spawned = 0;
+  private lastWave = -1;
+  private wasResting = false;
+  private acc = 0;
+  private time = 0;
+  private slamReady = 0;
+  private slams: { x: number; z: number; t: number }[] = [];
+  private rocks: Rock[] = [];
+  private rockGeo = new THREE.DodecahedronGeometry(0.16);
+  private rockMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, flatShading: true });
+  private combo = 0;
+  private comboUntil = 0;
+  private camBase = new THREE.Vector3();
+  private lookAt = new THREE.Vector3(0, 0, 0.4);
+  private tmp = new THREE.Vector3();
+  private grip = new THREE.Vector3(0, HOVER, 0);
+  private ground = new THREE.Vector3();
+  private lift = 0;
+  private lastGrip = new THREE.Vector3();
+  private gripV = new THREE.Vector3();
+
+  static async create() { await RAPIER.init(); return new Game(); }
+
+  private constructor() {
+    this.fx = new Fx(this.world.scene);
+    this.hand = new HandView(this.world.scene);
+    this.physics = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
+    this.physics.timestep = STEP;
+    const pts: number[] = [];
+    for (let i = 0; i < 40; i++) {
+      const c = Math.cos((i / 40) * 6.2832), s = Math.sin((i / 40) * 6.2832);
+      pts.push(c * ISLAND.flat, 0, s * ISLAND.flat, c * ISLAND.bottom, -ISLAND.depth, s * ISLAND.bottom);
+    }
+    this.physics.createCollider(RAPIER.ColliderDesc.convexHull(new Float32Array(pts))!.setFriction(0.9).setRestitution(0.35));
+    for (const h of this.world.houses) {
+      const k = h.group.scale.x, q = h.group.quaternion;
+      this.houseBodies.push(this.physics.createCollider(RAPIER.ColliderDesc.cuboid(0.92 * k, 0.95 * k, 0.75 * k)
+        .setTranslation(h.x, 0.95 * k, h.z).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setRestitution(0.5)));
+    }
+    this.fillVillage();
+  }
+
+  // ---------------------------------------------------------------- rounds
+
+  calm() { this.reset(); this.mode = 'calm'; }
+  practice() { this.reset(); this.mode = 'practice'; this.world.setNight(0); }
+
+  startNight(seed = Math.floor(Math.random() * 1e9)) {
+    this.reset();
+    this.mode = 'night';
+    this.night = buildNight(seed);
+  }
+
+  private reset() {
+    for (const c of [...this.creatures]) this.remove(c);
+    this.creatures = [];
+    this.heldOne = this.candidate = null;
+    for (const r of this.rocks) this.world.scene.remove(r.mesh);
+    this.rocks = []; this.slams = [];
+    this.world.resetHouses();
+    this.houseBodies.forEach((b) => b.setEnabled(true));
+    this.clock = this.spawned = this.combo = 0;
+    this.lastWave = -1; this.wasResting = false;
+    this.tally = zero();
+    this.timeScale = 1;
+    this.fillVillage();
+  }
+
+  private fillVillage() {
+    for (let i = 0; i < VILLAGERS; i++) {
+      const a = (i / VILLAGERS) * 6.28 + 0.4, c = this.add('villager', Math.cos(a) * 2.6 + 0.4, Math.sin(a) * 2.3 + 1, i);
+      this.wander(c);
+    }
+  }
+
+  get housesStanding() { return this.world.houses.filter((h) => h.hp > 0).length; }
+
+  add(kind: Kind, x: number, z: number, look = 0) {
+    const c = new Creature(kind, look);
+    c.pos.set(x, groundY(x, z), z);
+    c.heading = Math.atan2(-x, -z);
+    this.world.scene.add(c.group);
+    this.creatures.push(c);
+    return c;
+  }
+
+  private spawn(kind: Kind, angle: number) {
+    const r = SHORE + 1.7, c = this.add(kind, Math.cos(angle) * r, Math.sin(angle) * r);
+    c.pos.y = -2;
+    this.fx.ring(c.pos.x, ISLAND.sea + 0.04, c.pos.z, 1.4 * c.stats.scale, 0xffffff, 0.9);
+    this.fx.burst(c.pos.x, ISLAND.sea, c.pos.z, 8, [0xffffff, 0xbfe9ff], { speed: 1.3, up: 3.5, size: 0.11 });
+    return c;
+  }
+
+  // ---------------------------------------------------------------- frame
+
+  resize(w: number, h: number) {
+    const cam = this.camera;
+    cam.aspect = w / h;
+    // Tall screens look more from above, so the round island fills more of them.
+    const pitch = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(74 - cam.aspect * 13, 51, 68));
+    const need = cam.aspect < 0.8 ? 10.3 : 11.3;
+    cam.updateProjectionMatrix();
+    let lo = 10, hi = 160;
+    for (let i = 0; i < 24; i++) {
+      const d = (lo + hi) / 2;
+      cam.position.set(0, Math.sin(pitch) * d, Math.cos(pitch) * d).add(this.lookAt);
+      cam.lookAt(this.lookAt);
+      cam.updateMatrixWorld();
+      let fits = true;
+      for (let k = 0; k < 24 && fits; k++) {
+        this.tmp.set(Math.cos(k * 0.2618) * need, 0, Math.sin(k * 0.2618) * need).project(cam);
+        fits = Math.abs(this.tmp.x) < 0.985 && Math.abs(this.tmp.y) < 0.94;
+      }
+      if (fits) hi = d; else lo = d;
+    }
+    this.camBase.copy(cam.position);
+  }
+
+  /** Point on the player's line of sight at height h. */
+  private at(x: number, y: number, h: number, out: THREE.Vector3) {
+    this.tmp.set(x * 2 - 1, 1 - y * 2, 0.5).unproject(this.camera).sub(this.camera.position);
+    const k = (h - this.camera.position.y) / this.tmp.y;
+    return out.copy(this.camera.position).addScaledVector(this.tmp, k);
+  }
+
+  screenOf(v: THREE.Vector3) {
+    this.tmp.copy(v).project(this.camera);
+    return { x: (this.tmp.x + 1) / 2, y: (1 - this.tmp.y) / 2 };
+  }
+
+  update(real: number, s: HandState, events: GestureEvent[], mirror = true, crop: Crop | null = null) {
+    const cam = this.camera;
+    cam.position.copy(this.camBase);
+    cam.lookAt(this.lookAt);
+    cam.updateMatrixWorld();
+
+    for (const e of events) this.handle(e);
+
+    const dt = real * this.timeScale * this.fx.slow;
+    this.time += dt;
+    this.slamReady = Math.max(0, this.slamReady - real);
+    this.lift += ((this.heldOne ? 1 : 0) - this.lift) * Math.min(1, real * 10);
+    if (s.present) this.at(s.x, s.y, HOVER + (CARRY - HOVER) * this.lift, this.grip);
+    this.ground.set(this.grip.x, groundY(this.grip.x, this.grip.z), this.grip.z);
+    this.ground.y = Math.max(this.ground.y, ISLAND.sea + 0.02);
+    if (real > 0) {
+      this.gripV.lerp(this.tmp.copy(this.grip).sub(this.lastGrip).divideScalar(real), Math.min(1, real * 18));
+      this.lastGrip.copy(this.grip);
+    }
+    this.candidate = this.heldOne || !s.present ? null : this.pick(s.x, s.y);
+
+    if (this.mode === 'night') this.runNight(dt);
+    else if (this.mode === 'calm') this.world.setNight(0.08 + Math.sin(this.time * 0.05) * 0.06);
+
+    for (const h of [...this.slams]) {
+      h.t -= real;
+      if (h.t <= 0) { this.slams.splice(this.slams.indexOf(h), 1); this.impact(h.x, h.z); }
+    }
+
+    this.acc = Math.min(this.acc + dt, STEP * 4);
+    while (this.acc >= STEP) { this.acc -= STEP; this.physics.step(); this.afterStep(); }
+
+    for (const c of [...this.creatures]) this.live(c, dt);
+    this.crowd();
+    this.moveRocks(dt);
+    this.heldMotion(real);
+    this.world.update(dt, cam);
+    for (const h of this.world.houses) if (h.hp > 0 && h.hp < h.maxHp * 0.6 && Math.random() < dt * 5) this.fx.smoke(h.x, 2.1, h.z);
+    this.fx.update(dt, real);
+    if (this.time > this.comboUntil) this.combo = 0;
+
+    this.hand.update(real, s, mirror, crop, cam, this.grip, this.ground, !!this.candidate);
+
+    const k = this.fx.shake ** 2;
+    if (k > 0) {
+      cam.position.x += (Math.random() - 0.5) * k * 1.5;
+      cam.position.y += (Math.random() - 0.5) * k * 1.5;
+      cam.updateMatrixWorld();
+    }
+  }
+
+  render(gl: THREE.WebGLRenderer) {
+    gl.autoClear = false;
+    gl.clear();
+    gl.render(this.world.scene, this.camera);
+    gl.clearDepth();
+    gl.render(this.hand.photoScene, this.camera);
+    gl.render(this.hand.overlay, this.camera);
+  }
+
+  private runNight(dt: number) {
+    this.clock += dt;
+    const k = Math.min(1, this.clock / DAWN);
+    this.world.setNight(k);
+    this.hand.setNight(this.world.sun, Math.sin(Math.PI * k));
+    while (this.spawned < this.night.length && this.night[this.spawned].t <= this.clock) {
+      const s = this.night[this.spawned++];
+      this.spawn(s.kind, s.angle);
+    }
+    const w = waveAt(this.clock);
+    if (!w.resting && w.index !== this.lastWave && this.clock > 1) {
+      this.lastWave = w.index;
+      this.sound.horn();
+      this.onNews?.({ type: 'wave', index: w.index });
+    }
+    if (w.resting && !this.wasResting && this.clock > 5) this.onNews?.({ type: 'rest' });
+    this.wasResting = w.resting;
+    const o = outcome(this.clock, this.housesStanding);
+    if (o !== 'playing') this.finish(o === 'won');
+  }
+
+  private finish(won: boolean) {
+    this.mode = 'over';
+    if (this.heldOne) this.release(this.heldOne, 0, 0);
+    if (won) {
+      this.sound.win();
+      this.world.setNight(1);
+      for (const c of this.creatures) if (c.enemy && c.onFeet) c.set('flee');
+    } else this.sound.lose();
+    this.onNews?.({ type: 'over', won, stars: stars(this.housesStanding, this.world.houses.length) });
+  }
+
+  // ---------------------------------------------------------------- hand
+
+  private handle(e: GestureEvent) {
+    if (e.type === 'pinchStart') this.grab(e);
+    else if (e.type === 'pinchCancel') { if (this.heldOne) this.release(this.heldOne, 0, 0); }
+    else if (e.type === 'pinchEnd') { if (this.heldOne) this.throwIt(this.heldOne, e); }
+    else if (e.type === 'fistStart') this.slam(e);
+  }
+
+  /** The creature nearest to the cursor on screen, enemies slightly preferred. */
+  pick(x: number, y: number): Creature | null {
+    let best: Creature | null = null, bestD = this.reach;
+    const cursor = this.at(x, y, 0.55, new THREE.Vector3());
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+    const v = new THREE.Vector3();
+    for (const c of this.creatures) {
+      if (!c.grabbable) continue;
+      v.copy(c.pos).sub(cursor);
+      v.y += c.height * 0.5;
+      // Distance across the screen, in world units. Big ones are easier to hit.
+      const d = Math.hypot(v.dot(right), v.dot(up)) - (c.stats.scale - 1) * 0.4 - (c.enemy ? 0.25 : 0) - (c === this.candidate ? 0.2 : 0) + (c.state === 'guard' ? 0.35 : 0);
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    return best;
+  }
+
+  private grab(e: GestureEvent) {
+    const c = this.pick(e.x, e.y);
+    if (!c || this.heldOne) return;
+    this.dropBody(c);
+    c.set('held');
+    c.chain = 0; c.touched.clear();
+    c.group.quaternion.identity();
+    this.hand.overlay.add(c.group);
+    this.heldOne = c;
+    this.sound.grab(c.enemy);
+    this.fx.dust(c.pos.x, c.pos.z, c.pos.y + 0.1, 5, 0.7);
+    this.onNews?.({ type: 'lift', enemy: c.enemy });
+  }
+
+  private heldMotion(real: number) {
+    const c = this.heldOne;
+    if (!c || real <= 0) return;
+    // A small pendulum hanging from the fingers.
+    const h = c.held, right = this.gripV.x, fwd = this.gripV.z;
+    const k = Math.min(real, 0.033);
+    h.swingV += (THREE.MathUtils.clamp(-right * 0.075, -1.3, 1.3) - h.swing) * 130 * k - h.swingV * 8 * k;
+    h.tiltV += (THREE.MathUtils.clamp(fwd * 0.05, -0.9, 0.9) - h.tilt) * 130 * k - h.tiltV * 8 * k;
+    h.swing += h.swingV * k; h.tilt += h.tiltV * k;
+    c.group.rotation.set(h.tilt, 0, h.swing);
+    this.tmp.set(0, -c.height * 0.93, 0).applyEuler(c.group.rotation);
+    c.pos.copy(this.grip).add(this.tmp);
+  }
+
+  private throwIt(c: Creature, e: GestureEvent) {
+    // Screen speed to ground speed at this very place on the island.
+    const a = this.at(e.x, e.y, CARRY, new THREE.Vector3()), b = this.at(e.x + e.vx * 0.05, e.y + e.vy * 0.05, CARRY, new THREE.Vector3());
+    const v = b.sub(a).multiplyScalar(20 * 0.62 / Math.sqrt(c.stats.weight));
+    this.release(c, v.x, v.z);
+  }
+
+  private release(c: Creature, vx: number, vz: number) {
+    this.heldOne = null;
+    this.world.scene.add(c.group);
+    let speed = Math.hypot(vx, vz);
+    const soft = speed < 3;
+    // People let go while still moving, so a villager over a job only needs to be slow enough.
+    if (speed < 11 && this.assign(c)) return;
+    if (soft) { vx *= 0.3; vz *= 0.3; } else {
+      const limit = Math.min(1, 30 / speed);
+      vx *= limit; vz *= limit; speed *= limit;
+      // Help throws that would stop just short of the water.
+      if (c.enemy) {
+        const up = 2.4 + speed * 0.32, air = (up + Math.sqrt(up * up + 2 * GRAVITY * c.pos.y)) / GRAVITY;
+        for (let k = 1; k <= 1.4; k += 0.1) {
+          if (Math.hypot(c.pos.x + vx * air * k, c.pos.z + vz * air * k) > SHORE + 0.7) { vx *= k; vz *= k; break; }
+        }
+      }
+    }
+    speed = Math.hypot(vx, vz);
+    c.byPlayer = true;
+    c.from = { x: c.pos.x, z: c.pos.z };
+    this.launch(c, vx, soft ? 0 : 2.4 + speed * 0.32, vz);
+    if (soft) this.sound.drop();
+    else this.sound.scream(c.enemy, Math.min(1, speed / 24));
+  }
+
+  /** A gentle drop on a job: the tower or a damaged house. */
+  private assign(c: Creature): boolean {
+    if (c.enemy) return false;
+    const { x, z } = c.pos;
+    if (Math.hypot(x - TOWER.x, z - TOWER.z) < 1.25) {
+      const n = this.creatures.filter((o) => o.state === 'guard').length;
+      if (n < 2) {
+        c.set('guard');
+        c.pos.set(TOWER.x + (n ? 0.36 : -0.3), TOWER.top, TOWER.z);
+        c.group.rotation.set(0, 0, 0);
+        c.timer = 0.8;
+        this.job('On guard!', c, 'guard');
+        return true;
+      }
+    }
+    const h = this.world.houses.find((o) => o.hp > 0 && o.hp < o.maxHp && Math.hypot(x - o.x, z - o.z) < o.r + 1.1);
+    if (h) {
+      const a = Math.atan2(z - h.z, x - h.x), r = h.r + 0.45;
+      c.pos.set(h.x + Math.cos(a) * r, 0, h.z + Math.sin(a) * r);
+      c.group.rotation.set(0, Math.atan2(h.x - c.pos.x, h.z - c.pos.z), 0);
+      c.target = this.world.houses.indexOf(h);
+      c.set('repair');
+      this.job('Repairing!', c, 'repair');
+      return true;
+    }
+    return false;
+  }
+
+  private job(text: string, c: Creature, type: 'guard' | 'repair') {
+    this.fx.dust(c.pos.x, c.pos.z, c.pos.y + 0.1, 8, 0.8);
+    this.sound.good();
+    this.popup(text, c, 'info');
+    this.onNews?.({ type, enemy: false });
+  }
+
+  private slam(e: GestureEvent) {
+    if (this.slamReady > 0 || this.heldOne || this.mode === 'over') return;
+    this.slamReady = SLAM.cooldown;
+    const p = this.at(e.x, e.y, HOVER, new THREE.Vector3());
+    // Land on the enemy that is almost under the fist.
+    const near = this.creatures.filter((c) => c.enemy && c.onFeet).map((c) => ({ c, d: Math.hypot(c.pos.x - p.x, c.pos.z - p.z) })).sort((a, b) => a.d - b.d)[0];
+    if (near && near.d < this.reach + 0.5) p.lerp(this.tmp.set(near.c.pos.x, p.y, near.c.pos.z), 0.75);
+    this.hand.slam(p);
+    this.slams.push({ x: p.x, z: p.z, t: SLAM_FALL });
+  }
+
+  private impact(x: number, z: number) {
+    const r = Math.hypot(x, z);
+    if (r > SHORE + 0.3) {
+      this.fx.splash(x, z, ISLAND.sea, 1.5);
+      this.sound.splash(1);
+      this.fx.hit(0.5);
+      return;
+    }
+    const y = groundY(x, z);
+    let hits = 0;
+    for (const c of [...this.creatures]) {
+      if (!c.onFeet) continue;
+      const dx = c.pos.x - x, dz = c.pos.z - z, d = Math.hypot(dx, dz);
+      if (d < SLAM.kill + (c.stats.scale - 1) * 0.5) {
+        hits += c.enemy ? 1 : 0;
+        if (!c.enemy) { c.set('flat'); this.popup('Ouch!', c, 'info'); continue; }
+        c.hp -= 1;
+        if (c.hp <= 0) this.squash(c);
+        else { c.set('stun'); this.popup('Tough one!', c, 'info'); }
+      } else if (d < SLAM.push) {
+        const k = 1 - (d - SLAM.kill) / (SLAM.push - SLAM.kill), v = (4 + 7 * k) / c.stats.weight;
+        c.byPlayer = true;
+        c.from = { x: c.pos.x, z: c.pos.z };
+        c.touched.clear(); c.chain = 0;
+        this.launch(c, (dx / d) * v, (5 + 3 * k) / c.stats.weight, (dz / d) * v);
+      }
+    }
+    this.fx.ring(x, y + 0.08, z, SLAM.push, 0xfff2cf, 0.42);
+    this.fx.ring(x, y + 0.07, z, SLAM.kill * 1.2, 0xffffff, 0.3);
+    this.fx.dust(x, z, y + 0.1, 26, 2.2);
+    this.fx.burst(x, y + 0.1, z, 10, [0x7a5a3a, 0x86bf57], { speed: 5, up: 8, size: 0.12 });
+    this.fx.hit(hits ? 0.85 : 0.6, hits ? 70 : 25);
+    this.sound.slam(hits);
+  }
+
+  private squash(c: Creature) {
+    c.set('flat');
+    this.tally.squashed++;
+    this.fx.burst(c.pos.x, c.pos.y + 0.2, c.pos.z, 14, [0x9a4fd0, 0xffee70, 0xffffff], { speed: 6, up: 5, size: 0.13 });
+    this.reward(c, 'SQUASH!');
+    this.onNews?.({ type: 'squash', enemy: true });
+  }
+
+  private reward(c: Creature, text: string, extra = 0) {
+    this.combo++;
+    this.comboUntil = this.time + 1.4;
+    this.tally.bestCombo = Math.max(this.tally.bestCombo, this.combo);
+    this.tally.score += (POINTS[c.kind] + extra) * this.combo;
+    this.popup(text, c, 'good');
+    if (this.combo > 1) {
+      this.sound.combo(this.combo);
+      this.popup(['DOUBLE!', 'TRIPLE!', 'QUADRUPLE!', 'GODLIKE!'][Math.min(3, this.combo - 2)], c, 'big', 1.1);
+    }
+  }
+
+  private popup(text: string, c: Creature, kind: 'good' | 'big' | 'bad' | 'info', up = 0) {
+    this.onPopup?.(text, new THREE.Vector3(c.pos.x, Math.max(0, c.pos.y) + 1.5 + up, c.pos.z), kind);
+  }
+
+  // ---------------------------------------------------------------- physics
+
+  private launch(c: Creature, vx: number, vy: number, vz: number) {
+    this.dropBody(c);
+    const k = c.stats.scale, q = c.group.quaternion;
+    const mid = this.tmp.set(0, c.height * 0.5, 0).applyQuaternion(q).add(c.pos);
+    const body = this.physics.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(mid.x, Math.max(mid.y, c.height * 0.5 + groundY(mid.x, mid.z) + 0.02), mid.z).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+      .setLinvel(vx, vy, vz).setAngularDamping(0.7).setCcdEnabled(true));
+    const spin = Math.hypot(vx, vz) * 0.55;
+    // Tumble forward along the throw.
+    const n = Math.hypot(vx, vz) || 1;
+    body.setAngvel({ x: (vz / n) * spin, y: (Math.random() - 0.5) * 4, z: (-vx / n) * spin }, true);
+    this.physics.createCollider(RAPIER.ColliderDesc.capsule(0.22 * k, 0.33 * k).setRestitution(0.42).setFriction(0.8).setDensity(1), body);
+    c.body = body;
+    c.lastV.set(vx, vy, vz);
+    c.set('fly');
+  }
+
+  private dropBody(c: Creature) {
+    if (c.body) { this.physics.removeRigidBody(c.body); c.body = null; }
+  }
+
+  private afterStep() {
+    for (const c of [...this.creatures]) {
+      if (!c.body || c.state !== 'fly') continue;
+      const v = c.body.linvel(), p = c.body.translation();
+      const change = Math.hypot(v.x - c.lastV.x, v.y - c.lastV.y + GRAVITY * STEP, v.z - c.lastV.z);
+      c.lastV.set(v.x, v.y, v.z);
+      if (Math.hypot(p.x, p.z) > SHORE - 0.2 && p.y < ISLAND.sea + 0.15) { this.intoSea(c, p.x, p.z); continue; }
+      if (change > 3.5) this.bump(c, change, p);
+      if (c.state === 'fly') this.bowl(c, p, v);
+    }
+  }
+
+  private bump(c: Creature, power: number, p: { x: number; y: number; z: number }) {
+    const k = Math.min(1, power / 18);
+    this.sound.thud(k);
+    this.fx.dust(p.x, p.z, Math.max(0.1, p.y - 0.4), 4 + Math.round(k * 10), 0.6 + k);
+    if (k > 0.45) this.fx.hit(k * 0.5, k > 0.75 ? 40 : 0);
+    for (const h of this.world.houses) if (h.hp > 0 && Math.hypot(p.x - h.x, p.z - h.z) < h.r + 0.7) { h.shake = Math.max(h.shake, k); if (k > 0.4) this.sound.bonk(); }
+    if (c.enemy && power > 13) {
+      c.hp -= 1;
+      if (c.hp <= 0) this.poof(c, 'WHAM!');
+    }
+  }
+
+  /** An enemy that dies on land bursts into confetti. */
+  private poof(c: Creature, text: string) {
+    const p = c.pos;
+    this.fx.burst(p.x, p.y + 0.5, p.z, 26, [0x9a4fd0, 0xffee70, 0xffffff, 0xff7aa8], { speed: 6, up: 7, size: 0.16 });
+    this.reward(c, text);
+    this.sound.bonk();
+    this.onNews?.({ type: 'squash', enemy: true });
+    this.remove(c);
+  }
+
+  private bowl(c: Creature, p: { x: number; y: number; z: number }, v: { x: number; y: number; z: number }) {
+    const speed = Math.hypot(v.x, v.y, v.z);
+    if (speed < 5 || !c.byPlayer) return;
+    for (const o of this.creatures) {
+      if (o === c || !o.onFeet || c.touched.has(o.id)) continue;
+      const reach = 0.5 * (c.stats.scale + o.stats.scale);
+      if (Math.hypot(o.pos.x - p.x, o.pos.z - p.z) > reach || Math.abs(o.pos.y + o.height / 2 - p.y) > o.height * 0.5 + 0.4) continue;
+      c.touched.add(o.id); o.touched.clear(); o.touched.add(c.id);
+      o.byPlayer = true; o.chain = c.chain + 1; o.from = { x: o.pos.x, z: o.pos.z };
+      const k = 0.75 * Math.min(1.3, c.stats.weight / o.stats.weight);
+      this.launch(o, v.x * k, 4.5 + speed * 0.12, v.z * k);
+      this.fx.stars(o.pos.x, 1, o.pos.z);
+      this.fx.hit(0.35, 35);
+      this.sound.bonk();
+      if (o.enemy && c.enemy) { this.tally.bowled++; this.tally.score += 5; this.popup('STRIKE!', o, 'good'); }
+      c.body?.setLinvel({ x: v.x * 0.8, y: Math.max(v.y, 2), z: v.z * 0.8 }, true);
+      return;
+    }
+  }
+
+  private intoSea(c: Creature, x: number, z: number) {
+    const power = Math.min(1.5, 0.7 + c.lastV.length() / 30) * Math.sqrt(c.stats.scale);
+    this.dropBody(c);
+    c.pos.set(x, ISLAND.sea - 0.45 * c.stats.scale, z);
+    c.group.rotation.set(0, Math.random() * 6, 0);
+    this.fx.splash(x, z, ISLAND.sea, power);
+    this.sound.splash(Math.min(1, power));
+    this.fx.hit(0.28 * power);
+    if (c.enemy) {
+      const far = Math.round(Math.hypot(x - c.from.x, z - c.from.z) * 2);
+      c.set('drown');
+      this.tally.splashed++;
+      if (c.byPlayer) this.tally.longest = Math.max(this.tally.longest, far);
+      this.reward(c, far >= 12 ? `SPLASH! ${far} m` : 'SPLASH!', Math.floor(far / 5));
+    } else {
+      c.set('swim');
+      this.popup('Blub!', c, 'info');
+    }
+    this.onNews?.({ type: 'splash', enemy: c.enemy });
+  }
+
+  // ---------------------------------------------------------------- life
+
+  private remove(c: Creature) {
+    this.dropBody(c);
+    c.group.removeFromParent();
+    c.set('gone');
+    if (this.heldOne === c) this.heldOne = null;
+    this.creatures.splice(this.creatures.indexOf(c), 1);
+  }
+
+  private wander(c: Creature) {
+    const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * 5.6;
+    c.goal = { x: Math.cos(a) * r, z: Math.sin(a) * r + 0.4 };
+    c.timer = 2 + Math.random() * 4;
+  }
+
+  private walkTo(c: Creature, x: number, z: number, speed: number, dt: number) {
+    const dx = x - c.pos.x, dz = z - c.pos.z, d = Math.hypot(dx, dz);
+    if (d < 0.05) return d;
+    const want = Math.atan2(dx, dz);
+    let turn = want - c.heading;
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+    c.heading += turn * Math.min(1, dt * 7);
+    c.pos.x += Math.sin(c.heading) * speed * dt;
+    c.pos.z += Math.cos(c.heading) * speed * dt;
+    c.group.rotation.set(0, c.heading, 0);
+    return d;
+  }
+
+  private stand(c: Creature, dt: number) {
+    const y = groundY(c.pos.x, c.pos.z);
+    c.pos.y += (y - c.pos.y) * Math.min(1, dt * 9);
+  }
+
+  private nearestHouse(c: Creature): House | null {
+    let best: House | null = null, bd = 1e9;
+    for (const h of this.world.houses) {
+      if (h.hp <= 0) continue;
+      const d = Math.hypot(h.x - c.pos.x, h.z - c.pos.z);
+      if (d < bd) { bd = d; best = h; }
+    }
+    return best;
+  }
+
+  private live(c: Creature, dt: number) {
+    c.age += dt;
+    const passive = this.mode === 'practice';
+    switch (c.state) {
+      case 'emerge':
+      case 'walk': {
+        if (c.enemy) {
+          if (passive) { c.group.rotation.y = c.heading; this.stand(c, dt); break; }
+          if (this.mode === 'over' && this.housesStanding) { c.set('flee'); break; }
+          const h = this.nearestHouse(c);
+          if (!h) { this.stand(c, dt); break; }
+          const d = this.walkTo(c, h.x, h.z, c.stats.speed, dt);
+          if (d < h.r + 0.42 * c.stats.scale + 0.1) { c.target = this.world.houses.indexOf(h); c.timer = 0.6; c.set('attack'); }
+        } else {
+          const danger = this.creatures.find((o) => o.enemy && o.onFeet && Math.hypot(o.pos.x - c.pos.x, o.pos.z - c.pos.z) < 2);
+          if (danger && !passive) {
+            const a = Math.atan2(c.pos.z - danger.pos.z, c.pos.x - danger.pos.x);
+            c.goal = { x: THREE.MathUtils.clamp(c.pos.x + Math.cos(a) * 3, -6, 6), z: THREE.MathUtils.clamp(c.pos.z + Math.sin(a) * 3, -6, 6) };
+            c.set('flee');
+            break;
+          }
+          c.timer -= dt;
+          if (this.walkTo(c, c.goal.x, c.goal.z, c.stats.speed * 0.7, dt) < 0.3 || c.timer < 0) this.wander(c);
+        }
+        this.stand(c, dt);
+        break;
+      }
+      case 'attack': {
+        const h = this.world.houses[c.target];
+        if (!h || h.hp <= 0 || this.mode === 'over') { c.set('walk'); break; }
+        c.group.rotation.y = c.heading = Math.atan2(h.x - c.pos.x, h.z - c.pos.z);
+        c.timer -= dt;
+        if (c.timer <= 0) { c.timer += 0.89; this.hurtHouse(h, c.stats.hit); }
+        break;
+      }
+      case 'flee': {
+        if (c.enemy) {
+          const r = Math.hypot(c.pos.x, c.pos.z) || 1;
+          this.walkTo(c, (c.pos.x / r) * 20, (c.pos.z / r) * 20, 4.2, dt);
+          c.pos.y = groundY(c.pos.x, c.pos.z);
+          if (r > SHORE + 1.4) { this.fx.splash(c.pos.x, c.pos.z, ISLAND.sea, 0.6); this.remove(c); return; }
+        } else {
+          if (this.walkTo(c, c.goal.x, c.goal.z, 2.6, dt) < 0.3 || c.age > 1.6) { c.set('walk'); this.wander(c); }
+          this.stand(c, dt);
+        }
+        break;
+      }
+      case 'fly': {
+        if (!c.body) break;
+        const p = c.body.translation(), q = c.body.rotation(), v = c.lastV;
+        c.group.quaternion.set(q.x, q.y, q.z, q.w);
+        this.tmp.set(0, -c.height * 0.5, 0).applyQuaternion(c.group.quaternion);
+        c.pos.set(p.x + this.tmp.x, p.y + this.tmp.y, p.z + this.tmp.z);
+        if (!c.enemy && c.age > 0.1 && Math.hypot(p.x - TOWER.x, p.z - TOWER.z) < 0.8 && p.y > 1.9 && p.y < 3.4 && v.y < 0 && this.assign(c)) { this.dropBody(c); break; }
+        if ((c.age > 0.35 && v.length() < 1.1) || c.age > 5) {
+          this.dropBody(c);
+          c.pos.set(p.x, groundY(p.x, p.z), p.z);
+          c.group.rotation.set(0, (c.heading = Math.atan2(v.x || 1, v.z || 1)), 0);
+          // A gentle drop does not hurt.
+          if (c.age < 0.9 && c.touched.size === 0 && Math.hypot(p.x - c.from.x, p.z - c.from.z) < 1) c.set('walk');
+          else { c.set('stun'); this.fx.stars(p.x, 1.1, p.z); }
+        }
+        break;
+      }
+      case 'stun':
+        this.stand(c, dt);
+        if (Math.random() < dt * 3 && c.age < 1) this.fx.stars(c.pos.x, c.pos.y + 0.7, c.pos.z);
+        if (c.age > 1.4) { c.set('walk'); if (!c.enemy) this.wander(c); }
+        break;
+      case 'flat':
+        if (c.enemy) {
+          if (c.age > 1.1) c.pos.y -= dt * 0.25;
+          if (c.age > 1.6) { this.remove(c); return; }
+        } else if (c.age > 1) {
+          // Villagers pop back up like rubber.
+          c.touched.clear(); c.byPlayer = false;
+          c.group.rotation.set(0, c.heading, 0);
+          this.launch(c, 0, 6.5, 0);
+          this.sound.grab(false);
+        }
+        break;
+      case 'drown':
+        c.group.rotation.y += dt * 5;
+        c.pos.y = ISLAND.sea - 0.45 * c.stats.scale + Math.sin(c.age * 13) * 0.08 - Math.max(0, c.age - 0.8) * 1.5;
+        if (Math.random() < dt * 14) this.fx.burst(c.pos.x, ISLAND.sea, c.pos.z, 1, 0xffffff, { speed: 0.9, up: 2.4, size: 0.1, life: 0.4 });
+        if (c.age > 1.7) { this.fx.ring(c.pos.x, ISLAND.sea + 0.04, c.pos.z, 1, 0xffffff, 0.6); this.remove(c); return; }
+        break;
+      case 'swim': {
+        this.walkTo(c, 0, 0, 1.9, dt);
+        c.pos.y = Math.max(ISLAND.sea - 0.5 + Math.sin(c.age * 7) * 0.06, groundY(c.pos.x, c.pos.z));
+        if (Math.random() < dt * 9) this.fx.burst(c.pos.x, ISLAND.sea, c.pos.z, 1, 0xffffff, { speed: 0.8, up: 2, size: 0.09, life: 0.35 });
+        if (Math.hypot(c.pos.x, c.pos.z) < 9.4) { this.fx.burst(c.pos.x, 0.6, c.pos.z, 9, 0xbfe9ff, { speed: 3, up: 3, size: 0.08 }); c.set('walk'); this.wander(c); }
+        break;
+      }
+      case 'repair': {
+        const h = this.world.houses[c.target];
+        if (!h || h.hp <= 0 || h.hp >= h.maxHp) { if (h && h.hp > 0) this.popup('Good as new!', c, 'info'); c.set('walk'); this.wander(c); break; }
+        h.hp = Math.min(h.maxHp, h.hp + 9 * dt);
+        c.timer -= dt;
+        if (c.timer <= 0) { c.timer = 0.385; this.sound.hammer(); this.fx.burst(c.pos.x + Math.sin(c.group.rotation.y) * 0.5, 0.8, c.pos.z + Math.cos(c.group.rotation.y) * 0.5, 2, 0xffe066, { speed: 1.5, up: 2, size: 0.06, life: 0.3 }); }
+        break;
+      }
+      case 'guard': {
+        const foe = this.creatures.filter((o) => o.enemy && ['walk', 'attack'].includes(o.state) && Math.hypot(o.pos.x, o.pos.z) < SHORE)
+          .map((o) => ({ o, d: Math.hypot(o.pos.x - c.pos.x, o.pos.z - c.pos.z) })).sort((a, b) => a.d - b.d)[0];
+        c.timer -= dt;
+        if (foe && !passive) {
+          c.group.rotation.y = Math.atan2(foe.o.pos.x - c.pos.x, foe.o.pos.z - c.pos.z);
+          if (c.timer <= 0) { c.timer = 2.3; this.throwRock(c, foe.o); }
+        } else c.timer = Math.max(c.timer, 0.36);
+        break;
+      }
+    }
+    if (c.state !== 'gone') c.animate(dt, this.time);
+  }
+
+  private hurtHouse(h: House, dmg: number) {
+    h.hp = Math.max(0, h.hp - dmg);
+    h.shake = Math.min(1, h.shake + 0.5);
+    this.sound.houseHit();
+    this.fx.burst(h.x, 0.9, h.z + 0.3, 3, [0xf6e7cb, 0x8a5a3a], { speed: 4, up: 4, size: 0.1 });
+    if (h.hp > 0) return;
+    h.standing.visible = false; h.rubble.visible = true;
+    this.houseBodies[this.world.houses.indexOf(h)].setEnabled(false);
+    this.fx.dust(h.x, h.z, 0.6, 40, 2);
+    this.fx.burst(h.x, 1, h.z, 24, [0xd9573f, 0xf6e7cb, 0x8a5a3a], { speed: 6, up: 8, size: 0.2 });
+    this.fx.hit(0.9, 60);
+    this.sound.collapse();
+    this.onPopup?.('House lost!', new THREE.Vector3(h.x, 2.4, h.z), 'bad');
+    this.onNews?.({ type: 'houseLost', left: this.housesStanding });
+  }
+
+  /** Walkers do not stand inside each other or inside houses. */
+  private crowd() {
+    const w = this.creatures.filter((c) => ['walk', 'attack', 'flee', 'stun'].includes(c.state));
+    for (let i = 0; i < w.length; i++) {
+      const a = w[i];
+      for (let j = i + 1; j < w.length; j++) {
+        const b = w[j], dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d = Math.hypot(dx, dz) || 0.01, min = 0.36 * (a.stats.scale + b.stats.scale);
+        if (d >= min) continue;
+        const k = ((min - d) / d) * 0.25;
+        a.pos.x -= dx * k; a.pos.z -= dz * k; b.pos.x += dx * k; b.pos.z += dz * k;
+      }
+      for (const h of [...this.world.houses, { ...TOWER, hp: 1 }]) {
+        if (h.hp <= 0) continue;
+        const dx = a.pos.x - h.x, dz = a.pos.z - h.z, d = Math.hypot(dx, dz) || 0.01, min = h.r + 0.3 * a.stats.scale;
+        if (d >= min) continue;
+        // Slide around the wall instead of pushing against it.
+        const k = (min - d) / d, side = a.enemy ? 0 : 0.6;
+        a.pos.x += dx * k - dz * k * side; a.pos.z += dz * k + dx * k * side;
+      }
+    }
+  }
+
+  private throwRock(c: Creature, target: Creature) {
+    const mesh = new THREE.Mesh(this.rockGeo, this.rockMat);
+    mesh.castShadow = true;
+    this.world.scene.add(mesh);
+    this.rocks.push({ mesh, from: new THREE.Vector3(c.pos.x, c.pos.y + 1, c.pos.z), target, age: 0 });
+    this.sound.arrow();
+  }
+
+  private moveRocks(dt: number) {
+    for (const r of [...this.rocks]) {
+      r.age += dt;
+      const k = Math.min(1, r.age / 0.55), t = r.target.pos;
+      r.mesh.position.set(r.from.x + (t.x - r.from.x) * k, r.from.y + (t.y + 0.7 - r.from.y) * k + Math.sin(k * Math.PI) * 1.6, r.from.z + (t.z - r.from.z) * k);
+      r.mesh.rotation.x += dt * 12;
+      if (k < 1) continue;
+      this.world.scene.remove(r.mesh);
+      this.rocks.splice(this.rocks.indexOf(r), 1);
+      const c = r.target;
+      if (!c.onFeet) continue;
+      this.fx.stars(c.pos.x, 1, c.pos.z);
+      this.sound.bonk();
+      c.hp -= 0.5;
+      if (c.hp <= 0) this.poof(c, 'BONK!');
+      else c.set('stun');
+    }
+  }
+}
