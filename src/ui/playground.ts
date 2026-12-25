@@ -1,5 +1,6 @@
 import type { Game } from '../game/game.ts';
 import { DEFAULT_THRESHOLDS, type GestureEvent, type HandEngine, type HandState, type Thresholds } from '../input/gestures.ts';
+import { type PowerId, powerInfo, type Powers } from '../game/powers.ts';
 import { $ } from './dom.ts';
 
 type Tuned = Pick<Thresholds, 'release' | 'fistStart' | 'slap'>;
@@ -22,6 +23,9 @@ export function loadTuning(): Partial<Tuned> {
 const NAMES: Partial<Record<GestureEvent['type'], string>> = {
   pinchStart: '🤏 pinch', pinchEnd: '🤏 let go', fistStart: '✊ grab all', fistEnd: '✊ let go', slap: '🖐️ slap', lost: '👀 hand lost',
 };
+
+/** Those that can be seen without a real night. */
+const TRY: PowerId[] = ['slap', 'grab', 'boom', 'frost', 'storm', 'tower', 'watch'];
 
 /** Endless practice with live meters: how close each gesture is, and how easy it should be. */
 export class Playground {
@@ -53,6 +57,7 @@ export class Playground {
       row.append(head, bar, range, ends);
       rows.append(row);
     }
+    this.trials();
     $('playReset').hidden = $('playRecord').hidden = !camera;
     $('playMeteor').onclick = () => this.drop('small');
     $('playGiant').onclick = () => this.drop('giant');
@@ -62,6 +67,30 @@ export class Playground {
       for (const s of SLIDERS) engine.thresholds[s.key] = DEFAULT_THRESHOLDS[s.key];
       rows.querySelectorAll('input').forEach((i, n) => { i.value = String(DEFAULT_THRESHOLDS[SLIDERS[n].key]); });
     };
+  }
+
+  /** Every press is one level more, after the last one it is off again. */
+  private trials() {
+    const have: Powers = {}, say = (t: string) => { $('playPower').textContent = t; };
+    say('Powers: press one to try it here.');
+    this.game.tryPowers(have);
+    $('playPowers').replaceChildren(...TRY.map((id) => {
+      const p = powerInfo(id), b = document.createElement('button'), n = document.createElement('sub');
+      b.append(p.icon, n);
+      b.title = p.name;
+      n.hidden = true;
+      b.onclick = () => {
+        const level = ((have[id] ?? 0) + 1) % (p.text.length + 1);
+        have[id] = level;
+        n.textContent = String(level);
+        n.hidden = !level;
+        b.className = level ? 'on' : '';
+        say(level ? `${p.name}: ${p.text[level - 1].toLowerCase()}.` : `${p.name} is off.`);
+        this.game.tryPowers(have);
+        b.blur();
+      };
+      return b;
+    }));
   }
 
   /** Test a meteor right now, one at a time. */

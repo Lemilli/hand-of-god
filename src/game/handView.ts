@@ -94,7 +94,10 @@ export class HandView {
   forgetPhoto() { this.hasPhoto = false; }
 
   /** The palm falls on this spot. The hit itself comes SLAM_FALL seconds later. */
-  slam(at: THREE.Vector3) { this.slamAge = 0; this.slamAt.copy(at); }
+  slam(at: THREE.Vector3, size = 1) { this.slamAge = 0; this.slamAt.copy(at); this.slamSize = size; }
+  private slamSize = 1;
+  /** Radius of the circle for the whole-hand grab. */
+  setReach(r: number) { this.zone.scale.setScalar(r); }
 
   /**
    * @param grip where the fingers are, on the player's line of sight
@@ -107,12 +110,13 @@ export class HandView {
     this.slamAge += dt;
     this.fade += ((s.present && s.lostFor < 700 ? 1 : 0) - this.fade) * Math.min(1, dt * 12);
     const slamming = this.slamAge < SLAM_TOTAL;
-    let lift = 0, squash = 1;
+    let lift = 0, squash = 1, big = 1;
     this.grip.copy(grip);
     if (slamming) {
       const a = this.slamAge;
       const back = THREE.MathUtils.smoothstep(a, SLAM_TOTAL * 0.6, SLAM_TOTAL);
       this.grip.lerpVectors(this.slamAt, grip, back);
+      big = 1 + (this.slamSize - 1) * (1 - back);
       lift = a < SLAM_FALL ? 2.4 * (1 - (a / SLAM_FALL) ** 2) : -0.55 * (1 - back);
       if (a > SLAM_FALL) squash = 1 - 0.16 * Math.exp(-(a - SLAM_FALL) * 16) * Math.cos((a - SLAM_FALL) * 40);
     }
@@ -157,7 +161,7 @@ export class HandView {
     this.model.group.visible = !usePhoto;
     this.photo.mesh.visible = usePhoto;
     this.photo.setLook(this.tint, (slamming ? 0.15 : 0) + this.shine * 0.35);
-    const scale = PALM * this.fade * (1 + this.thrust * 0.3);
+    const scale = PALM * this.fade * (1 + this.thrust * 0.3) * big;
     lift += this.thrust * 0.9;
     for (const g of [this.frame, this.photo.mesh]) {
       g.visible = g.visible && this.fade > 0.02;

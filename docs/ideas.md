@@ -1,6 +1,6 @@
 # Ideas
 
-Nothing here is built yet. This is a parking lot for the 30+ minute version.
+Unless it says so, nothing here is built yet. This is a parking lot for the 30+ minute version.
 
 ## Similar games, and how ours differs
 
@@ -21,16 +21,19 @@ We found no browser god game played with a webcam hand. That does not prove ther
 
 ## The 30-minute version
 
-- 10 nights of about 3 minutes. After each night, pick one of three upgrades.
+- 10 nights of about 3 minutes.
 - Every third night has a boss that needs a combination: smash the shell, then throw what is left.
 - Morning is a calm minute without enemies: rebuild, place villagers, rest the arm.
 
-### Upgrades to pick from
+### Powers
 
-- Heavy fist: wider smash. Rubber villagers: they bounce back and hit imps on the way.
-- Sticky fingers: grab two at once. Long arm: thrown enemies knock down more.
-- Hot palm: a held enemy burns after two seconds and explodes when thrown.
-- Second tower, stronger rocks, a net on the shore, a bell that calls villagers home.
+Built on 25 December 2026: ten powers, one of three after every night won (`src/game/powers.ts`). Not built yet:
+
+- Rubber villagers: they bounce back and hit imps on the way. Long arm: thrown enemies knock down more.
+- A net on the shore, a bell that calls villagers home.
+- Tear the giant apart, as a rare one.
+
+Simulated players with random powers, five nights each: the average one still wins about night 9, then loses often around night 12. After that the powers catch up with the enemies, so nights 16 to 20 are not harder than night 12. New kinds of enemies would fix this better than bigger numbers.
 
 ### Strike gesture: what was measured
 

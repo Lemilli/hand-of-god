@@ -16,7 +16,7 @@
 
     <div id="hud" hidden>
       <div class="top">
-        <div class="houses" id="houses" aria-label="Houses left"></div>
+        <div><div class="houses" id="houses" aria-label="Houses left"></div><div class="mine" id="mine" aria-label="Your powers"></div></div>
         <div class="night"><div class="track"><div class="fill" id="nightFill"></div><span class="sun">☀️</span></div><div class="label" id="nightLabel"></div></div>
         <div class="score"><b id="score">0</b></div>
       </div>
@@ -36,6 +36,8 @@
       <h2>Playground</h2>
       <p id="playText"></p>
       <div class="try"><button id="playMeteor">☄️<b>Meteor</b><small>key 1</small></button><button id="playGiant">🌋<b>Giant meteor</b><small>key 2</small></button></div>
+      <div class="tries" id="playPowers"></div>
+      <small id="playPower"></small>
       <div id="playRows"></div>
       <pre id="playLog"></pre>
       <div class="row"><button id="playNight" class="main">Start the night</button><button id="playReset">Reset sliders</button><button id="playRecord">🎥 Record my gestures</button></div>
@@ -55,6 +57,8 @@
 
     <div id="danger"></div>
     <div id="fight" hidden><b id="fightWord"></b><span id="fightMore"></span><div class="pips"><i></i><i></i><i></i></div></div>
+    <div id="choose" hidden></div>
+    <div id="cursor" hidden><i></i><canvas></canvas></div>
     <div id="calm"><div><b id="calmTitle"></b><span id="calmText"></span></div></div>
 
     <div id="eye" hidden>

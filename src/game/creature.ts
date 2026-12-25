@@ -1,5 +1,6 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { iceBlock } from './powerArt.ts';
 import { ball, cone, merge, painted, piece, pill, tube } from './shapes.ts';
 import type { EnemyKind } from './waves.ts';
 
@@ -110,6 +111,11 @@ export class Creature {
   scared = false;
   /** A villager who was put on a damaged house once keeps looking for the next one. */
   builder = false;
+  /** Seconds left in the ice. */
+  frozen = 0;
+  /** Thrown with the fireball power: explodes at the first hit. */
+  hot = false;
+  private ice: THREE.Mesh | null = null;
   held = { swing: 0, swingV: 0, tilt: 0, tiltV: 0 };
   private rig = new THREE.Group();
   private eye: THREE.Mesh;
@@ -146,6 +152,16 @@ export class Creature {
   get onFeet() { return ['walk', 'attack', 'stun', 'emerge', 'repair', 'flee'].includes(this.state); }
 
   set(state: State) { this.state = state; this.age = 0; }
+
+  /** Shows or hides the block of ice. Made on first use, most creatures never need one. */
+  showIce() {
+    const on = this.frozen > 0;
+    if (on && !this.ice) { this.ice = iceBlock(); this.group.add(this.ice); }
+    if (!this.ice) return;
+    this.ice.visible = on;
+    // It shakes a little before it breaks.
+    this.ice.rotation.y = this.frozen < 0.6 ? Math.sin(this.frozen * 60) * 0.06 : 0;
+  }
 
   /** Everything visual: walking, flailing, being flat. */
   animate(dt: number, time: number) {

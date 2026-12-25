@@ -9,7 +9,9 @@ import { Fx } from './fx.ts';
 import { GRAB_RADIUS, HandView, SLAM_FALL } from './handView.ts';
 import { type MeteorKind, Meteors } from './meteors.ts';
 import { buildMeteors, buildNight, DAWN, type MeteorPlan, nightHit, nightSpeed, outcome, type Spawn, stars, waveAt } from './waves.ts';
-import { groundY, type House, ISLAND, REPAIR_REACH, SHORE, TOWER, World } from './world.ts';
+import { Bolts } from './powerArt.ts';
+import { clean, type PowerId, type Powers, WORTH } from './powers.ts';
+import { groundY, type House, ISLAND, REPAIR_REACH, SHORE, STICKY, TOWERS, World } from './world.ts';
 
 const STEP = 1 / 60;
 const GRAVITY = 24;
@@ -21,7 +23,6 @@ const FULL_HAND = 10;
 const VILLAGERS = 7;
 /** Aim help. A closing hand twitches, so a pinch takes whoever was targeted during this time before it. */
 export const AIM = { memory: 0.38, skip: 0.04, slack: 1.6, fear: 0.35, zonePull: 1.1 };
-const REPAIR_PER_SECOND = 15;
 const POINTS: Record<Kind, number> = { villager: 0, grunt: 10, runner: 15, brute: 40 };
 
 export type GameNews =
@@ -83,6 +84,10 @@ export class Game {
   get meteorPlan() { return this.stars; }
   private nextStar = 0;
   private swept = { n: 0, until: 0 };
+  /** What the player has picked between the nights. */
+  powers: Powers = {};
+  private bolts: Bolts;
+  private zaps: { t: number; x: number; z: number; c: Creature }[] = [];
   private night: Spawn[] = [];
   private spawned = 0;
   private lastWave = -1;
@@ -122,6 +127,7 @@ export class Game {
 
   private constructor() {
     this.fx = new Fx(this.world.scene);
+    this.bolts = new Bolts(this.world.scene);
     this.hand = new HandView(this.world.scene);
     this.otherHand = new HandView(this.world.scene, true);
     this.meteors = new Meteors(this.world.scene, this.fx, this.sound, {
@@ -130,6 +136,7 @@ export class Game {
         this.tally.blocked++;
         this.tally.score += perfect ? 60 : 30;
         this.onPopup?.(perfect ? 'PERFECT!' : 'BLOCKED!', new THREE.Vector3(m.x, 3.4, m.z), 'big');
+        this.lightning(m.x, m.z);
         this.onNews?.({ type: 'block', giant: false, perfect });
       },
       fight: (what) => {
@@ -164,6 +171,45 @@ export class Game {
 
   // ---------------------------------------------------------------- rounds
 
+  /** 0 without the power. */
+  level(id: PowerId) { return this.powers[id] ?? 0; }
+
+  setPowers(p: Powers) {
+    this.powers = clean(p);
+    this.world.setPowers(1 + this.level('tower'), this.level('walls'), this.level('sand'));
+    this.hand.setReach(this.grabReach);
+    for (const h of this.world.houses) { const part = h.hp / h.maxHp; h.maxHp = WORTH.house[this.level('walls')]; h.hp = part * h.maxHp; }
+  }
+
+  /** Playground: powers can change at any moment, so everybody gets a new job. */
+  tryPowers(p: Powers) {
+    this.setPowers(p);
+    for (const c of this.creatures) if (c.state === 'guard') { c.pos.set(c.pos.x, 0, c.pos.z + 1.2); c.set('walk'); this.wander(c); }
+    this.hire();
+  }
+
+  get grabReach() { return GRAB_RADIUS * WORTH.grab[this.level('grab')]; }
+
+  /** Villagers who start the night at work. */
+  private hire() {
+    const free = this.creatures.filter((c) => !c.enemy);
+    const guards = [...Array<number>(this.level('watch')).fill(0), ...Array<number>(this.level('tower')).fill(1)];
+    for (const t of guards) { const c = free.pop(); if (c) this.post(c, t); }
+    for (let i = 0; i < this.level('builders'); i++) { const c = free.pop(); if (c) c.builder = true; }
+  }
+
+  private guardsAt(t: number) { return this.creatures.filter((c) => c.state === 'guard' && c.target === t); }
+
+  private post(c: Creature, t: number) {
+    const n = this.guardsAt(t).length, at = TOWERS[t];
+    c.set('guard');
+    c.builder = false;
+    c.target = t;
+    c.pos.set(at.x + (n ? 0.36 : -0.3), at.top, at.z);
+    c.group.rotation.set(0, 0, 0);
+    c.timer = 0.8;
+  }
+
   calm() { this.reset(); this.mode = 'calm'; }
   practice(roam = false) { this.reset(); this.roam = roam; this.mode = 'practice'; this.world.setNight(0); }
 
@@ -176,6 +222,7 @@ export class Game {
     this.nightNumber = number;
     this.night = buildNight(seed, number);
     this.stars = buildMeteors(seed, number);
+    this.hire();
   }
 
   private reset() {
@@ -185,7 +232,7 @@ export class Game {
     this.aimed = [];
     this.candidate = null;
     for (const r of this.rocks) this.world.scene.remove(r.mesh);
-    this.rocks = []; this.slams = [];
+    this.rocks = []; this.slams = []; this.zaps = [];
     this.meteors.clear();
     this.world.menace = this.world.dark = this.world.blaze = this.nextStar = this.close = 0;
     this.world.resetHouses();
@@ -291,7 +338,7 @@ export class Game {
     while (this.aimed.length && this.clockReal - this.aimed[0].t > AIM.memory) this.aimed.shift();
     for (const c of this.creatures) c.scared = c === this.candidate && c.enemy;
     this.zone = this.bunchCentre(this.grip.x, this.grip.z);
-    this.world.showJobs(this.mode !== 'over' && this.held.some((c) => !c.enemy), this.creatures.filter((c) => c.state === 'guard').length < 2);
+    this.world.showJobs(this.mode !== 'over' && this.held.some((c) => !c.enemy), TOWERS.map((_, i) => this.guardsAt(i).length < 2));
 
     if (this.mode === 'night') this.runNight(dt);
     else if (this.mode === 'calm') this.world.setNight(0.08 + Math.sin(this.time * 0.05) * 0.06);
@@ -326,6 +373,8 @@ export class Game {
     this.kick *= Math.exp(-real * 5.5);
     const thrust = this.meteors.fight || this.kick > 0.05 ? this.kick * 1.25 - this.meteors.charge * 0.55 * (1 - this.kick) : 0;
     for (const h of [this.hand, this.otherHand]) h.thrust += (thrust - h.thrust) * Math.min(1, real * 22);
+    this.runZaps(dt);
+    this.bolts.update(real, cam);
     this.fx.face.copy(cam.quaternion);
     // Sparks keep their own pace in the fight, otherwise they pile up into a white blur.
     this.fx.update(this.meteors.fight ? real * this.timeScale * this.fx.slow * (this.meteors.fight.stage === 'final' ? 0.35 : 0.95) : dt, real);
@@ -499,7 +548,7 @@ export class Game {
 
   /** The big circle slides a little towards the crowd next to it. */
   private bunchCentre(x: number, z: number) {
-    const foes = this.creatures.filter((c) => c.enemy && c.grabbable && Math.hypot(c.pos.x - x, c.pos.z - z) < GRAB_RADIUS + 0.9);
+    const foes = this.creatures.filter((c) => c.enemy && c.grabbable && Math.hypot(c.pos.x - x, c.pos.z - z) < this.grabReach + 0.9);
     if (!foes.length) return { x, z };
     const dx = foes.reduce((a, c) => a + c.pos.x, 0) / foes.length - x, dz = foes.reduce((a, c) => a + c.pos.z, 0) / foes.length - z;
     const k = Math.min(1, AIM.zonePull / (Math.hypot(dx, dz) || 1));
@@ -518,7 +567,7 @@ export class Game {
   inCircle(x: number, z: number) {
     return this.creatures.filter((c) => c.grabbable && c.state !== 'guard' && c.state !== 'repair')
       .map((c) => ({ c, d: Math.hypot(c.pos.x - x, c.pos.z - z) - (c.stats.scale - 1) * 0.5 }))
-      .filter((o) => o.d < GRAB_RADIUS)
+      .filter((o) => o.d < this.grabReach)
       .sort((a, b) => Number(b.c.enemy) - Number(a.c.enemy) || a.d - b.d)
       .map((o) => o.c);
   }
@@ -528,8 +577,8 @@ export class Game {
     const p = this.at(e.x, e.y, HOVER, new THREE.Vector3());
     const at = this.bunchCentre(p.x, p.z);
     p.x = at.x; p.z = at.z;
-    const all = this.inCircle(p.x, p.z).slice(0, FULL_HAND - this.held.length);
-    this.fx.ring(p.x, groundY(p.x, p.z) + 0.08, p.z, GRAB_RADIUS, 0xffd94a, 0.35);
+    const all = this.inCircle(p.x, p.z).slice(0, FULL_HAND + this.level('grab') * 4 - this.held.length);
+    this.fx.ring(p.x, groundY(p.x, p.z) + 0.08, p.z, this.grabReach, 0xffd94a, 0.35);
     if (!all.length) return;
     for (const c of all) this.take(c);
     this.sound.grab(all[0].enemy);
@@ -545,6 +594,8 @@ export class Game {
     this.fx.dust(c.pos.x, c.pos.z, c.pos.y + 0.1, 5, 0.7);
     this.dropBody(c);
     c.set('held');
+    c.frozen = 0; c.hot = false;
+    c.showIce();
     c.chain = 0; c.touched.clear();
     c.group.quaternion.identity();
     this.hand.overlay.add(c.group);
@@ -613,6 +664,7 @@ export class Game {
     c.byPlayer = true;
     c.from = { x: c.pos.x, z: c.pos.z };
     this.launch(c, vx, soft ? 0 : 2.4 + speed * 0.32, vz);
+    c.hot = c.enemy && !soft && this.level('boom') > 0;
     if (soft) this.sound.drop();
     else this.sound.scream(c.enemy, Math.min(1, speed / 24));
   }
@@ -621,17 +673,11 @@ export class Game {
   private assign(c: Creature): boolean {
     if (c.enemy) return false;
     const { x, z } = c.pos;
-    if (Math.hypot(x - TOWER.x, z - TOWER.z) < 1.25) {
-      const n = this.creatures.filter((o) => o.state === 'guard').length;
-      if (n < 2) {
-        c.set('guard');
-        c.builder = false;
-        c.pos.set(TOWER.x + (n ? 0.36 : -0.3), TOWER.top, TOWER.z);
-        c.group.rotation.set(0, 0, 0);
-        c.timer = 0.8;
-        this.job('On guard!', c, 'guard');
-        return true;
-      }
+    const t = this.towerAt(x, z, 1.25);
+    if (t >= 0 && this.guardsAt(t).length < 2) {
+      this.post(c, t);
+      this.job('On guard!', c, 'guard');
+      return true;
     }
     const h = this.brokenHouse(x, z, REPAIR_REACH);
     if (h) {
@@ -646,6 +692,9 @@ export class Game {
     }
     return false;
   }
+
+  /** Which standing tower is within this distance, or -1. */
+  private towerAt(x: number, z: number, within: number) { return TOWERS.findIndex((t, i) => i < this.world.towerCount && Math.hypot(x - t.x, z - t.z) < within); }
 
   /** The nearest damaged house whose wall is within this distance. */
   private brokenHouse(x: number, z: number, within: number) {
@@ -669,7 +718,7 @@ export class Game {
     // Land on the enemy that is almost under the fist.
     const near = this.creatures.filter((c) => c.enemy && c.onFeet).map((c) => ({ c, d: Math.hypot(c.pos.x - p.x, c.pos.z - p.z) })).sort((a, b) => a.d - b.d)[0];
     if (near && near.d < this.reach + 0.5) p.lerp(this.tmp.set(near.c.pos.x, p.y, near.c.pos.z), 0.75);
-    this.hand.slam(p);
+    this.hand.slam(p, WORTH.slap[this.level('slap')]);
     this.slams.push({ x: p.x, z: p.z, t: SLAM_FALL });
   }
 
@@ -681,31 +730,92 @@ export class Game {
       this.fx.hit(0.5);
       return;
     }
-    const y = groundY(x, z);
+    const y = groundY(x, z), wide = WORTH.slap[this.level('slap')], kill = SLAM.kill * wide, push = SLAM.push * (1 + (wide - 1) * 0.6);
     let hits = 0;
     for (const c of [...this.creatures]) {
       if (!c.onFeet) continue;
       const dx = c.pos.x - x, dz = c.pos.z - z, d = Math.hypot(dx, dz);
-      if (d < SLAM.kill + (c.stats.scale - 1) * 0.5) {
+      if (d < kill + (c.stats.scale - 1) * 0.5) {
         hits += c.enemy ? 1 : 0;
         if (!c.enemy) { c.set('flat'); this.popup('Ouch!', c, 'info'); continue; }
         c.hp -= 1;
         if (c.hp <= 0) this.squash(c);
         else { c.set('stun'); this.popup('Tough one!', c, 'info'); }
-      } else if (d < SLAM.push) {
-        const k = 1 - (d - SLAM.kill) / (SLAM.push - SLAM.kill), v = (4 + 7 * k) / c.stats.weight;
+      } else if (d < push) {
+        const k = 1 - (d - kill) / (push - kill), v = (4 + 7 * k) / c.stats.weight;
         c.byPlayer = true;
         c.from = { x: c.pos.x, z: c.pos.z };
         c.touched.clear(); c.chain = 0;
         this.launch(c, (dx / d) * v, (5 + 3 * k) / c.stats.weight, (dz / d) * v);
       }
     }
-    this.fx.ring(x, y + 0.08, z, SLAM.push, 0xfff2cf, 0.42);
-    this.fx.ring(x, y + 0.07, z, SLAM.kill * 1.2, 0xffffff, 0.3);
-    this.fx.dust(x, z, y + 0.1, 26, 2.2);
+    if (this.level('frost')) this.chill(x, z, push);
+    this.fx.ring(x, y + 0.08, z, push, 0xfff2cf, 0.42);
+    this.fx.ring(x, y + 0.07, z, kill * 1.2, 0xffffff, 0.3);
+    this.fx.dust(x, z, y + 0.1, 26, 2.2 * wide);
     this.fx.burst(x, y + 0.1, z, 10, [0x7a5a3a, 0x86bf57], { speed: 5, up: 8, size: 0.12 });
     this.fx.hit(hits ? 0.85 : 0.6, hits ? 70 : 25);
     this.sound.slam(hits);
+  }
+
+  /** Frost slap: whoever is still alive around the hand turns into a block of ice. */
+  private chill(x: number, z: number, push: number) {
+    const l = this.level('frost'), reach = push + WORTH.frostReach[l], y = groundY(x, z);
+    let n = 0;
+    for (const c of this.creatures) {
+      if (!c.enemy || c.state === 'flat' || c.state === 'drown' || c.state === 'held' || Math.hypot(c.pos.x - x, c.pos.z - z) > reach) continue;
+      // Those in the air freeze when they land.
+      c.frozen = WORTH.frost[l];
+      n++;
+    }
+    if (n) this.sound.freeze();
+    this.fx.ring(x, y + 0.1, z, reach, 0x9fe6ff, 0.55);
+    this.fx.burst(x, y + 0.3, z, 34, [0xffffff, 0xbdf0ff, 0x7fd0ff], { speed: reach * 1.9, up: 4, size: 0.11, life: 0.8, g: 9 });
+  }
+
+  /** Storm shield: a stopped meteor pays back with lightning. */
+  private lightning(x: number, z: number) {
+    const count = WORTH.storm[this.level('storm')];
+    if (!count) return;
+    const near = this.creatures.filter((c) => c.enemy && c.onFeet && Math.hypot(c.pos.x, c.pos.z) < SHORE).map((c) => ({ c, d: Math.hypot(c.pos.x - x, c.pos.z - z) })).sort((a, b) => a.d - b.d).slice(0, count);
+    // One after another, a moment later than the flash of the meteor itself.
+    near.forEach(({ c }, i) => this.zaps.push({ t: 0.16 + i * 0.055, x, z, c }));
+  }
+
+  private runZaps(dt: number) {
+    for (const q of [...this.zaps]) {
+      if ((q.t -= dt) > 0) continue;
+      this.zaps.splice(this.zaps.indexOf(q), 1);
+      const c = q.c;
+      if (!c.onFeet) continue;
+      const at = c.pos.clone().setY(c.pos.y + 0.6);
+      this.bolts.strike(new THREE.Vector3(q.x, 3.4, q.z), at);
+      this.fx.flare(at.x, at.y, at.z, 0.32, 0x3f78d0, 0.2);
+      this.fx.burst(at.x, at.y, at.z, 7, [0xbfe0ff, 0x7fb4ff], { speed: 7, up: 5, size: 0.07, life: 0.4, g: 12, glow: true });
+      this.sound.zap();
+      c.hp -= 1;
+      if (c.hp <= 0) this.poof(c, 'ZAP!'); else c.set('stun');
+    }
+  }
+
+  /** Fireball throw: the thrown enemy blows up and takes the others with it. */
+  private explode(c: Creature) {
+    const l = this.level('boom'), r = WORTH.boom[l], { x, z } = c.pos, y = Math.max(0, c.pos.y), k = Math.min(1, 0.55 + l * 0.15);
+    c.hot = false;
+    this.fx.flare(x, y + 0.6, z, r * 0.62, 0xffa030, 0.28);
+    this.fx.ring(x, groundY(x, z) + 0.1, z, r, 0xffb050, 0.35);
+    this.fx.burst(x, y + 0.5, z, 26 + l * 8, [0xfff2b0, 0xffb347, 0xff6a1f], { speed: 5 + r * 2, up: 7, size: 0.17, life: 0.6, g: 13, glow: true });
+    this.fx.burst(x, y + 0.3, z, 7, [0x3a2f33, 0x5b4a48], { speed: 5, up: 7, size: 0.16, life: 0.8, g: 18 });
+    this.fx.hit(0.4 * k, 35);
+    this.sound.boom(k);
+    for (const o of [...this.creatures]) {
+      if (o === c || !o.enemy || !o.onFeet) continue;
+      const dx = o.pos.x - x, dz = o.pos.z - z, d = Math.hypot(dx, dz) || 0.1;
+      if (d > r + (o.stats.scale - 1) * 0.5) continue;
+      o.hp -= 1;
+      if (o.hp <= 0) this.poof(o, 'BOOM!'); else this.throwAway(o, dx / d, dz / d, 7, 6);
+    }
+    this.poof(c, 'BOOM!');
   }
 
   private squash(c: Creature) {
@@ -763,7 +873,10 @@ export class Game {
       const change = Math.hypot(v.x - c.lastV.x, v.y - c.lastV.y + GRAVITY * STEP, v.z - c.lastV.z);
       c.lastV.set(v.x, v.y, v.z);
       if (Math.hypot(p.x, p.z) > SHORE - 0.2 && p.y < ISLAND.sea + 0.15) { this.intoSea(c, p.x, p.z); continue; }
-      if (change > 3.5) this.bump(c, change, p);
+      if (change > 3.5) {
+        if (c.hot && c.age > 0.05) { c.pos.set(p.x, p.y - 0.4, p.z); this.explode(c); continue; }
+        this.bump(c, change, p);
+      }
       if (c.state === 'fly') this.bowl(c, p, v);
     }
   }
@@ -797,6 +910,7 @@ export class Game {
       if (o === c || !o.onFeet || c.touched.has(o.id)) continue;
       const reach = 0.5 * (c.stats.scale + o.stats.scale);
       if (Math.hypot(o.pos.x - p.x, o.pos.z - p.z) > reach || Math.abs(o.pos.y + o.height / 2 - p.y) > o.height * 0.5 + 0.4) continue;
+      if (c.hot && o.enemy) { c.pos.set(p.x, p.y - 0.4, p.z); this.explode(c); return; }
       c.touched.add(o.id); o.touched.clear(); o.touched.add(c.id);
       o.byPlayer = true; o.chain = c.chain + 1; o.from = { x: o.pos.x, z: o.pos.z };
       const k = 0.75 * Math.min(1.3, c.stats.weight / o.stats.weight);
@@ -813,6 +927,8 @@ export class Game {
   private intoSea(c: Creature, x: number, z: number) {
     const power = Math.min(1.5, 0.7 + c.lastV.length() / 30) * Math.sqrt(c.stats.scale);
     this.dropBody(c);
+    c.hot = false; c.frozen = 0;
+    c.showIce();
     c.pos.set(x, ISLAND.sea - 0.45 * c.stats.scale, z);
     c.group.rotation.set(0, Math.random() * 6, 0);
     this.fx.splash(x, z, ISLAND.sea, power);
@@ -878,6 +994,14 @@ export class Game {
   private live(c: Creature, dt: number) {
     c.age += dt;
     const passive = this.mode === 'practice';
+    if (c.frozen > 0 && c.onFeet) {
+      c.frozen = Math.max(0, c.frozen - dt);
+      c.showIce();
+      this.stand(c, dt);
+      if (c.frozen > 0) return;
+      this.fx.burst(c.pos.x, 0.6, c.pos.z, 9, [0xffffff, 0xbdf0ff], { speed: 3, up: 3, size: 0.1, life: 0.5 });
+    }
+    if (c.hot && c.state === 'fly' && Math.random() < dt * 45) this.fx.burst(c.pos.x, c.pos.y + 0.5, c.pos.z, 1, [0xffb347, 0xff6a1f], { speed: 1, up: 1.2, size: 0.17, life: 0.4, g: -2, glow: true });
     switch (c.state) {
       case 'emerge':
       case 'walk': {
@@ -891,7 +1015,7 @@ export class Game {
           if (this.mode === 'over' && this.housesStanding) { c.set('flee'); break; }
           const h = this.nearestHouse(c);
           if (!h) { this.stand(c, dt); break; }
-          const d = this.walkTo(c, h.x, h.z, c.stats.speed * (this.mode === 'night' ? nightSpeed(this.nightNumber) : 1) * (c.scared ? AIM.fear : 1), dt);
+          const d = this.walkTo(c, h.x, h.z, c.stats.speed * (this.mode === 'night' ? nightSpeed(this.nightNumber) : 1) * (c.scared ? AIM.fear : 1) * (this.level('sand') && Math.hypot(c.pos.x, c.pos.z) > STICKY.from ? WORTH.sand[this.level('sand')] : 1), dt);
           if (d < h.r + 0.42 * c.stats.scale + 0.1) { c.target = this.world.houses.indexOf(h); c.timer = 0.6; c.set('attack'); }
         } else {
           const danger = this.creatures.find((o) => o.enemy && o.onFeet && Math.hypot(o.pos.x - c.pos.x, o.pos.z - c.pos.z) < 2);
@@ -940,7 +1064,7 @@ export class Game {
         c.group.quaternion.set(q.x, q.y, q.z, q.w);
         this.tmp.set(0, -c.height * 0.5, 0).applyQuaternion(c.group.quaternion);
         c.pos.set(p.x + this.tmp.x, p.y + this.tmp.y, p.z + this.tmp.z);
-        if (!c.enemy && c.age > 0.1 && Math.hypot(p.x - TOWER.x, p.z - TOWER.z) < 0.8 && p.y > 1.9 && p.y < 3.4 && v.y < 0 && this.assign(c)) { this.dropBody(c); break; }
+        if (!c.enemy && c.age > 0.1 && this.towerAt(p.x, p.z, 0.8) >= 0 && p.y > 1.9 && p.y < 3.4 && v.y < 0 && this.assign(c)) { this.dropBody(c); break; }
         if ((c.age > 0.35 && v.length() < 1.1) || c.age > 5) {
           this.dropBody(c);
           c.pos.set(p.x, groundY(p.x, p.z), p.z);
@@ -986,7 +1110,7 @@ export class Game {
       case 'repair': {
         const h = this.world.houses[c.target];
         if (!h || h.hp <= 0 || h.hp >= h.maxHp) { if (h && h.hp > 0) this.popup('Good as new!', c, 'info'); c.set('walk'); this.wander(c); break; }
-        h.hp = Math.min(h.maxHp, h.hp + REPAIR_PER_SECOND * dt);
+        h.hp = Math.min(h.maxHp, h.hp + WORTH.repair[this.level('builders')] * dt);
         c.timer -= dt;
         if (c.timer <= 0) { c.timer = 0.385; this.sound.hammer(); this.fx.burst(c.pos.x + Math.sin(c.group.rotation.y) * 0.5, 0.8, c.pos.z + Math.cos(c.group.rotation.y) * 0.5, 2, 0xffe066, { speed: 1.5, up: 2, size: 0.06, life: 0.3 }); }
         break;
@@ -995,9 +1119,9 @@ export class Game {
         const foe = this.creatures.filter((o) => o.enemy && ['walk', 'attack'].includes(o.state) && Math.hypot(o.pos.x, o.pos.z) < SHORE)
           .map((o) => ({ o, d: Math.hypot(o.pos.x - c.pos.x, o.pos.z - c.pos.z) })).sort((a, b) => a.d - b.d)[0];
         c.timer -= dt;
-        if (foe && !passive) {
+        if (foe && (!passive || this.roam)) {
           c.group.rotation.y = Math.atan2(foe.o.pos.x - c.pos.x, foe.o.pos.z - c.pos.z);
-          if (c.timer <= 0) { c.timer = 2.3; this.throwRock(c, foe.o); }
+          if (c.timer <= 0) { c.timer = WORTH.throwEvery[this.level('watch')]; this.throwRock(c, foe.o); }
         } else c.timer = Math.max(c.timer, 0.36);
         break;
       }
@@ -1032,7 +1156,7 @@ export class Game {
         const k = ((min - d) / d) * 0.25;
         a.pos.x -= dx * k; a.pos.z -= dz * k; b.pos.x += dx * k; b.pos.z += dz * k;
       }
-      for (const h of [...this.world.houses, { ...TOWER, hp: 1 }]) {
+      for (const h of [...this.world.houses, ...TOWERS.slice(0, this.world.towerCount).map((t) => ({ ...t, hp: 1 }))]) {
         if (h.hp <= 0) continue;
         const dx = a.pos.x - h.x, dz = a.pos.z - h.z, d = Math.hypot(dx, dz) || 0.01, min = h.r + 0.3 * a.stats.scale;
         if (d >= min) continue;
@@ -1064,7 +1188,7 @@ export class Game {
       if (!c.onFeet) continue;
       this.fx.stars(c.pos.x, 1, c.pos.z);
       this.sound.bonk();
-      c.hp -= 0.5;
+      c.hp -= WORTH.rock[this.level('watch')];
       if (c.hp <= 0) this.poof(c, 'BONK!');
       else c.set('stun');
     }

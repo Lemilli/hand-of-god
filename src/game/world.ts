@@ -31,6 +31,11 @@ const HOUSES: [number, number, number, number, number][] = [
 /** How far from the wall a villager can be dropped and still start repairing. */
 export const REPAIR_REACH = 2;
 export const TOWER = { x: 1, z: 4.2, top: 2.3, r: 0.9 };
+/** The second one is built only with the power of the same name. */
+export const TOWERS = [TOWER, { x: 0.9, z: -5.9, top: 2.3, r: 0.9 }];
+
+/** The part of the beach that gets sticky. */
+export const STICKY = { from: 8.4, to: SHORE - 0.25 };
 
 const RED = new THREE.Color(0xff4a22);
 
@@ -49,7 +54,11 @@ export class World {
   dark = 0;
   /** 0..1, for a moment it is broad daylight. */
   blaze = 0;
-  private towerCall!: THREE.Mesh;
+  private towers: { mesh: THREE.Mesh; call: THREE.Mesh }[] = [];
+  /** How many towers stand. */
+  towerCount = 1;
+  private walls: THREE.Mesh[] = [];
+  private sticky!: THREE.Mesh;
   private windowMat = new THREE.MeshBasicMaterial({ color: 0xffc65c });
 
   constructor() {
@@ -62,7 +71,9 @@ export class World {
     this.island();
     this.sea();
     HOUSES.forEach((h) => this.house(...h));
-    this.tower();
+    TOWERS.forEach((t) => this.tower(t.x, t.z));
+    this.extras();
+    this.setPowers(1, 0, 0);
     this.setNight(0);
   }
 
@@ -91,7 +102,7 @@ export class World {
     this.scene.add(m);
 
     const parts: THREE.BufferGeometry[] = [];
-    const free = (x: number, z: number, gap: number) => HOUSES.every(([hx, hz]) => Math.hypot(x - hx, z - hz) > gap) && Math.hypot(x - TOWER.x, z - TOWER.z) > 1.6;
+    const free = (x: number, z: number, gap: number) => HOUSES.every(([hx, hz]) => Math.hypot(x - hx, z - hz) > gap) && TOWERS.every((t) => Math.hypot(x - t.x, z - t.z) > 1.6);
     for (let i = 0, n = 0; i < 400 && n < 15; i++) {
       const a = r() * 6.28, d = 5.2 + r() * 2.7, x = Math.cos(a) * d, z = Math.sin(a) * d, k = 0.75 + r() * 0.5;
       if (!free(x, z, 2)) continue;
@@ -211,15 +222,62 @@ export class World {
   }
 
   /** Lights up every place where the carried villager is useful. */
-  showJobs(on: boolean, towerFree: boolean) {
+  showJobs(on: boolean, free: boolean[]) {
     const pulse = 0.55 + Math.sin(this.seaU.time.value * 7) * 0.3;
     for (const h of this.houses) { h.call.visible = on && h.hp > 0 && h.hp < h.maxHp; (h.call.material as THREE.MeshBasicMaterial).opacity = pulse; }
-    this.towerCall.visible = on && towerFree;
-    (this.towerCall.material as THREE.MeshBasicMaterial).opacity = pulse * 0.7;
+    this.towers.forEach((t, i) => { t.call.visible = on && i < this.towerCount && free[i]; (t.call.material as THREE.MeshBasicMaterial).opacity = pulse * 0.7; });
   }
 
-  private tower() {
-    this.towerCall = this.jobRing(TOWER.x, TOWER.z, 1.35);
+  /** Things that only show up with a power: stone walls around the houses and dark sticky sand. */
+  private extras() {
+    for (const h of this.houses) {
+      const n = 22, parts: THREE.BufferGeometry[] = [];
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2, r = h.r + 0.12;
+        // A gap in front of the door.
+        if (Math.abs(Math.atan2(Math.sin(a - Math.PI / 2), Math.cos(a - Math.PI / 2))) < 0.3) continue;
+        for (let k = 0; k < 2; k++) parts.push(piece(box(0.36, 0.24, 0.24), [0xaeb3bd, 0x969ca8, 0xc2c6cd][(i + k) % 3], { at: [Math.cos(a + k * 0.14) * r, 0.12 + k * 0.23, Math.sin(a + k * 0.14) * r], rot: [0, -a + Math.PI / 2, 0] }, 0.12));
+      }
+      const m = new THREE.Mesh(merge(parts), paintedFlat);
+      m.position.set(h.x, 0, h.z);
+      m.rotation.y = h.group.rotation.y;
+      m.castShadow = m.receiveShadow = true;
+      this.scene.add(m);
+      this.walls.push(m);
+    }
+    // Follows the slope of the beach, just above it.
+    const g = new THREE.RingGeometry(STICKY.from, STICKY.to, 120, 10).rotateX(-Math.PI / 2), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setY(i, groundY(p.getX(i), p.getZ(i)) + 0.035);
+    this.sticky = new THREE.Mesh(g, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, uniforms: { time: this.seaU.time, level: { value: 0 }, from: { value: STICKY.from }, to: { value: STICKY.to } },
+      vertexShader: 'varying vec3 p; void main() { p = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+      fragmentShader: `uniform float time, level, from, to; varying vec3 p;
+        void main() {
+          float r = length(p.xz), a = atan(p.z, p.x), k = (r - from) / (to - from);
+          float edge = smoothstep(0., .16, k + sin(a * 9.) * .03) * (1. - smoothstep(.82, 1., k));
+          // Slow swirls, like wet mud.
+          float swirl = sin(a * 26. + sin(r * 5. + time * .7) * 1.6) * sin(r * 9. - time * .5 + sin(a * 7.) * 2.);
+          gl_FragColor = vec4(mix(vec3(.36, .23, .12), vec3(.62, .42, .22), smoothstep(.1, .9, swirl)), edge * (.42 + level * .16));
+          #include <colorspace_fragment>
+        }`,
+    }));
+    this.sticky.renderOrder = 1;
+    this.scene.add(this.sticky);
+  }
+
+  /** Shows what the powers have built. */
+  setPowers(towers: number, walls: number, sand: number) {
+    this.towerCount = towers;
+    this.towers.forEach((t, i) => { t.mesh.visible = i < towers; });
+    this.wallLevel = walls;
+    this.walls.forEach((w) => { w.visible = walls > 0; w.scale.y = 0.6 + walls * 0.4; });
+    this.sticky.visible = sand > 0;
+    ((this.sticky.material as THREE.ShaderMaterial).uniforms.level).value = sand;
+  }
+  private wallLevel = 0;
+
+  private tower(x: number, z: number) {
+    const call = this.jobRing(x, z, 1.35);
     const parts = [
       ...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => piece(box(0.14, 2.3, 0.14), 0x8a5a3a, { at: [a * 0.52, 1.12, b * 0.52], rot: [b * 0.07, 0, -a * 0.07] })),
       ...[0.7, 1.5].flatMap((y) => [1, -1].map((s) => piece(box(1.1, 0.09, 0.09), 0x9b6b45, { at: [0, y, s * 0.5] }))),
@@ -228,9 +286,10 @@ export class World {
       piece(tube(0.02, 0.02, 1.2, 5), 0x6b4a30, { at: [0.68, 3, -0.68] }), piece(box(0.5, 0.3, 0.03), 0xffd34d, { at: [0.94, 3.42, -0.68] }),
     ];
     const m = new THREE.Mesh(merge(parts), paintedFlat);
-    m.position.set(TOWER.x, 0, TOWER.z);
+    m.position.set(x, 0, z);
     m.castShadow = m.receiveShadow = true;
     this.scene.add(m);
+    this.towers.push({ mesh: m, call });
   }
 
   /** @param k 0 sunset, 0.5 deep night, 1 sunrise */
@@ -273,6 +332,7 @@ export class World {
   /** @param real the sea keeps moving even when time stands still */
   update(dt: number, camera: THREE.Camera, real = dt) {
     this.seaU.time.value += Math.max(dt, real * 0.5);
+    this.houses.forEach((h, i) => { this.walls[i].visible = this.wallLevel > 0 && h.hp > 0; });
     for (const h of this.houses) {
       h.shake = Math.max(0, h.shake - dt * 3);
       const hurt = 1 - h.hp / h.maxHp, t = this.seaU.time.value;

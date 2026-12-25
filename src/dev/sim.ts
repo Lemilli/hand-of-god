@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Game } from '../game/game.ts';
+import { offer, type Powers } from '../game/powers.ts';
 import { buildMeteors } from '../game/waves.ts';
 import { METEOR, type Meteor } from '../game/meteors.ts';
 import type { GestureEvent, HandState } from '../input/gestures.ts';
@@ -24,8 +25,16 @@ export const PLAYERS: Record<string, Player | null> = {
 
 const gauss = () => (Math.random() + Math.random() + Math.random() + Math.random() - 2) * 1.73;
 
+/** Random picks, like a player who does not think much. */
+export function randomPowers(n: number): Powers {
+  const have: Powers = {};
+  for (let i = 0; i < n; i++) { const o = offer(have), p = o[Math.floor(Math.random() * o.length)]; if (p) have[p.id] = (have[p.id] ?? 0) + 1; }
+  return have;
+}
+
 /** Plays one night much faster than real time, without drawing. Used to tune the difficulty. */
-export function simulateNight(game: Game, seed: number, p: Player | null, night = 1) {
+export function simulateNight(game: Game, seed: number, p: Player | null, night = 1, powers: Powers = {}) {
+  game.setPowers(powers);
   game.startNight(seed, night);
   const stars = buildMeteors(seed, night).length;
   const dt = 1 / 60;
@@ -79,7 +88,7 @@ export function simulateNight(game: Game, seed: number, p: Player | null, night 
       }
     } else if (p && (wait -= dt) <= 0) {
       const foes = game.creatures.filter((c) => c.enemy && c.onFeet && Math.hypot(c.pos.x, c.pos.z) < 10.4);
-      const crowd = (c: (typeof foes)[0]) => foes.filter((o) => o.pos.distanceTo(c.pos) < 1.9).length;
+      const crowd = (c: (typeof foes)[0]) => foes.filter((o) => o.pos.distanceTo(c.pos) < game.grabReach * 0.83).length;
       const hurt = game.world.houses.find((h) => h.hp > 0 && h.hp < 65), builders = game.creatures.filter((c) => c.builder).length;
       const idle = game.creatures.find((c) => !c.enemy && c.state === 'walk' && !c.builder);
       const err = () => gauss() * p.aim;

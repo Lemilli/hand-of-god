@@ -172,6 +172,26 @@ export class Sound {
     this.shieldHit(1);
     [392, 523, 659, 1047].forEach((f, i) => this.bell(f, 1.1, 0.16, 0.05 * i));
   }
+  /** A thrown enemy blows up. */
+  boom(k: number) {
+    if (!this.ok('boom', 0.06)) return;
+    this.tone('sine', 120, 32, 0.4, 0.8 * k); this.hiss('lowpass', 1900, 90, 0.45, 0.7 * k); this.hiss('highpass', 2600, 900, 0.12, 0.25 * k);
+  }
+  zap() {
+    if (!this.ok('zap', 0.05)) return;
+    this.hiss('bandpass', 5200, 1400, 0.16, 0.5, 0, 1.4); this.tone('sawtooth', 1800, 120, 0.14, 0.16); this.hiss('highpass', 6000, 3000, 0.3, 0.16, 0.05);
+  }
+  freeze() {
+    if (!this.ok('freeze', 0.1)) return;
+    [1568, 2093, 2637, 3136].forEach((f, i) => this.bell(f, 0.7, 0.09, i * 0.035)); this.hiss('highpass', 4200, 8200, 0.35, 0.22);
+  }
+  /** A card under the hand, and a card taken. */
+  tick() { if (this.ok('tick', 0.05)) this.tone('triangle', 620, 760, 0.07, 0.16); }
+  power() {
+    if (!this.ok('power', 0.3)) return;
+    [392, 523, 659, 784, 1047].forEach((f, i) => { this.bell(f, 1.3, 0.17, i * 0.07); this.tone('triangle', f / 2, f / 2, 1.2, 0.09, i * 0.07); });
+    this.hiss('bandpass', 500, 5200, 0.8, 0.3, 0, 0.8);
+  }
   giantLand() {
     if (!this.ok('land', 0.1)) return;
     this.tone('sine', 74, 26, 0.6, 1);

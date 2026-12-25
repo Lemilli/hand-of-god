@@ -22,17 +22,23 @@ export function seeded(seed: number) {
   };
 }
 
-/** Every night won makes the next one harder: more enemies, and slightly faster and stronger ones. */
-export const nightCrowd = (night: number) => Math.min(2.6, 1 + 0.22 * (night - 1));
-export const nightSpeed = (night: number) => Math.min(1.5, 1 + 0.05 * (night - 1));
-export const nightHit = (night: number) => Math.min(1.8, 1 + 0.08 * (night - 1));
+/**
+ * Every night won makes the next one harder: more enemies, and faster and stronger ones. The player
+ * gets a new power every night too, so from the fifth night on the enemies grow quicker.
+ */
+const late = (night: number) => Math.max(0, night - 4);
+export const nightCrowd = (night: number) => Math.min(3.4, 1 + 0.22 * (night - 1) + 0.04 * late(night));
+export const nightSpeed = (night: number) => Math.min(2.1, 1 + 0.05 * (night - 1) + 0.025 * late(night));
+export const nightHit = (night: number) => 1 + 0.08 * (night - 1) + 0.16 * late(night);
+/** Share of big ones on top of the crowd. */
+export const nightBrutes = (night: number) => Math.min(2.6, 1 + 0.12 * late(night));
 
 /** The whole night as a list, sorted by time. Same seed and number, same night. */
 export function buildNight(seed: number, night = 1): Spawn[] {
   const more = nightCrowd(night);
   const r = seeded(seed), out: Spawn[] = [];
   WAVES.forEach((plan, wave) => {
-    const w = { ...plan, count: Math.round(plan.count * more), runners: Math.round(plan.runners * more), brutes: Math.round(plan.brutes * more) };
+    const w = { ...plan, count: Math.round(plan.count * more), runners: Math.round(plan.runners * more), brutes: Math.round(plan.brutes * more * nightBrutes(night)) };
     const kinds: EnemyKind[] = Array.from({ length: w.count }, (_, i) => (i < w.brutes ? 'brute' : i < w.brutes + w.runners ? 'runner' : 'grunt'));
     // Shuffle, but a wave never opens with a brute: the player needs a moment first.
     for (let i = kinds.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [kinds[i], kinds[j]] = [kinds[j], kinds[i]]; }
