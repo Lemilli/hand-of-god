@@ -13,6 +13,8 @@ export class PointerInput {
   /** Asked at press time, so a press on empty ground does not play a grab. */
   canGrab: (x: number, y: number) => boolean = () => true;
   touch = false;
+  /** A button or a finger is down. */
+  get pressed() { return !!this.down; }
   private el: HTMLElement;
   private x = 0.5;
   private y = 0.6;

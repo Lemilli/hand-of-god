@@ -45,7 +45,7 @@ export class MeteorBody {
           float a = smoothstep(back * .9 + .1, back * .9 + .5, n + .14) * (1. - back) * smoothstep(.0, .5, rim);
           // In front of the rock only a thin glowing skin, so the rock itself stays visible.
           a *= mix(pow(1. - rim, 2.) * .9, 1., smoothstep(-.4, 1.1, p.y));
-          vec3 c = mix(vec3(1., .13, .01), vec3(1., .5, .06), smoothstep(.1, .55, a));
+          vec3 c = mix(vec3(1., .13, .01), vec3(1., .46, .05), smoothstep(.1, .6, a));
           c = mix(c, vec3(1., .88, .5), smoothstep(.55, .95, a));
           gl_FragColor = vec4(c * a * .95 * heat, 1.);
           #include <colorspace_fragment>
@@ -123,7 +123,7 @@ export class ShieldDome {
   private lock = 0;
   private radius = 2.7;
   private u = {
-    time: { value: 0 }, power: { value: 0 }, lock: { value: 0 }, strain: { value: 0 },
+    time: { value: 0 }, power: { value: 0 }, lock: { value: 0 }, strain: { value: 0 }, level: { value: 0 }, charge: { value: 0 },
     hit: { value: new THREE.Vector3(0, 1, 0) }, age: { value: 9 },
   };
 
@@ -132,7 +132,7 @@ export class ShieldDome {
       ...additive, blending: THREE.NormalBlending, uniforms: this.u,
       vertexShader: 'varying vec3 p; varying float rim; void main() { p = position; vec4 m = modelViewMatrix * vec4(position, 1.); rim = 1. - abs(dot(normalize(normalMatrix * normal), normalize(-m.xyz))); gl_Position = projectionMatrix * m; }',
       fragmentShader: /* glsl */ `
-        uniform float time, power, lock, strain, age; uniform vec3 hit; varying vec3 p; varying float rim;
+        uniform float time, power, lock, strain, age, level, charge; uniform vec3 hit; varying vec3 p; varying float rim;
         // Distance to the nearest honeycomb wall.
         float hex(vec2 q) { const vec2 s = vec2(1., 1.7320508); vec4 c = floor(vec4(q, q - vec2(.5, 1.)) / s.xyxy) + .5;
           vec4 h = vec4(q - c.xy * s, q - (c.zw + .5) * s); vec2 g = dot(h.xy, h.xy) < dot(h.zw, h.zw) ? h.xy : h.zw; g = abs(g);
@@ -144,10 +144,12 @@ export class ShieldDome {
           float d = distance(p, hit), wave = exp(-abs(d - age * 2.6) * 7.) * exp(-age * 2.4), spot = exp(-d * 5.) * exp(-age * 5.);
           float scan = .5 + .5 * sin(p.y * 16. - time * 4.);
           vec3 cold = vec3(.3, .8, 1.), gold = vec3(1., .7, .16), c = mix(cold, gold, lock);
-          c = mix(c, vec3(1., .35, .15), strain * (.5 + .5 * sin(time * 30.)) * .6);
+          // The shield grows hotter with every push: blue glass, gold, then white light.
+          if (level > 0.) c = mix(mix(cold, gold, clamp(level, 0., 1.)), vec3(1., .93, .74), clamp(level - 1., 0., 1.) * .7);
+          c = mix(c, vec3(1., .28, .1), smoothstep(.45, 1., strain) * (.55 + .45 * sin(time * 17.)) * .8);
           float glint = pow(max(0., dot(normalize(p), normalize(vec3(-.45, .8, -.35)))), 26.) * .75;
           float a = pow(rim, 2.4) * .8 + wall * (.42 + wave * .6 + lock * .2) * (.35 + rim * .9) + scan * .04 + .09 + glint;
-          a += (1. - smoothstep(.0, .05, p.y)) * .75 + wave * .7 + spot;
+          a += (1. - smoothstep(.0, .05, p.y)) * .75 + wave * .7 + spot + charge * (.12 + wall * .35) * (.7 + .3 * sin(time * 22. - p.y * 14.));
           // Walls and ripples burn towards white, the rest stays coloured glass.
           c = mix(c, vec3(1., .97, .86), clamp(wall * .45 + wave * .9 + spot * 1.5 + glint, 0., 1.));
           gl_FragColor = vec4(c, clamp(a, 0., .92) * power * grow);
@@ -160,7 +162,12 @@ export class ShieldDome {
   }
 
   set(on: number, lock: boolean, radius: number) { this.want = on; this.radius = radius; this.lock = lock ? 1 : 0; }
-  strain(v: number) { this.u.strain.value = v; }
+  /** @param strain 0..1 how close it is to breaking, @param level 0..3 how far it has grown, @param charge 0..1 wind-up */
+  fight(strain: number, level: number, charge: number) {
+    this.u.strain.value = strain;
+    this.u.level.value += (level - this.u.level.value) * 0.12;
+    this.u.charge.value += (charge - this.u.charge.value) * 0.3;
+  }
 
   strike(from: THREE.Vector3) {
     this.u.hit.value.copy(from).sub(this.mesh.position).setY(Math.max(0.1, from.y - this.mesh.position.y)).normalize();
@@ -250,5 +257,70 @@ export class Scorches {
       s.mesh.visible = s.life > 0;
       (s.mesh.material as THREE.ShaderMaterial).uniforms.life.value = s.life;
     }
+  }
+}
+
+/** Ground splitting under the weight of the giant: glowing cracks that grow with the danger. */
+export class Cracks {
+  mesh: THREE.Mesh;
+  private u = { time: { value: 0 }, grow: { value: 0 }, alpha: { value: 0 } };
+  constructor(scene: THREE.Scene) {
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, toneMapped: false, uniforms: this.u,
+      vertexShader: 'varying vec2 p; void main() { p = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+      fragmentShader: `${NOISE} uniform float time, grow, alpha; varying vec2 p;
+        void main() {
+          float r = length(p), a = atan(p.y, p.x) + (noise(vec3(p * 3.2, 1.)) - .5) * 1.5 * r + (noise(vec3(p * 9., 4.)) - .5) * .35;
+          // Eleven crooked rays that get thinner outwards, and rings that join them.
+          float ray = abs(fract(a * 11. / 6.2832) - .5) * 6.2832 / 11. * r, w = .03 * (1.1 - r);
+          float ring = abs(fract(r * 3.1 + noise(vec3(p * 5., 9.)) * .55) - .5) / 3.1, side = step(.52, noise(vec3(p * 4.2, 7.)));
+          float line = max(1. - smoothstep(w * .5, w, ray), (1. - smoothstep(.006, .014, ring)) * side);
+          line *= 1. - smoothstep(grow * .95, grow, r);
+          float glow = max(0., 1. - ray / (w * 6. + .001)) * (1. - smoothstep(grow * .7, grow, r)) * .3;
+          float hot = .7 + .3 * sin(time * 9. - r * 14.);
+          vec3 c = mix(vec3(1., .25, .03), vec3(1., .82, .4), line * hot);
+          gl_FragColor = vec4(c, clamp(line * .95 + glow, 0., 1.) * alpha);
+          #include <colorspace_fragment>
+        }`,
+    }));
+    this.mesh.visible = false;
+    this.mesh.renderOrder = 4;
+    scene.add(this.mesh);
+  }
+  update(dt: number, x: number, z: number, size: number, on: boolean, grow: number) {
+    this.u.time.value += dt;
+    this.u.alpha.value += ((on ? 1 : 0) - this.u.alpha.value) * Math.min(1, dt * (on ? 8 : 1.6));
+    if (on) { this.u.grow.value += (0.35 + grow * 0.65 - this.u.grow.value) * Math.min(1, dt * 4); this.mesh.position.set(x, 0.055, z); this.mesh.scale.setScalar(size); }
+    else if (this.u.alpha.value < 0.02) this.u.grow.value = 0;
+    this.mesh.visible = this.u.alpha.value > 0.02;
+  }
+}
+
+/** A bright column of light from the ground into space: the way the giant leaves. */
+export class Beam {
+  private mesh: THREE.Mesh;
+  private u = { time: { value: 0 }, life: { value: 0 } };
+  constructor(scene: THREE.Scene) {
+    this.mesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 40, 1, true).translate(0, 0.5, 0), new THREE.ShaderMaterial({
+      ...additive, side: THREE.DoubleSide, depthTest: false, uniforms: this.u,
+      vertexShader: 'varying vec2 q; varying float rim; void main() { q = uv; vec4 m = modelViewMatrix * vec4(position, 1.); rim = abs(dot(normalize(normalMatrix * normal), normalize(-m.xyz))); gl_Position = projectionMatrix * m; }',
+      fragmentShader: `${NOISE} uniform float time, life; varying vec2 q; varying float rim;
+        void main() {
+          float n = fbm(vec3(q.x * 14., q.y * 5. - time * 9., 2.)), a = pow(rim, 1.6) * (.45 + n * .8) * life * (1. - q.y * .7);
+          gl_FragColor = vec4(mix(vec3(1., .55, .12), vec3(1., .97, .85), rim * life) * a, 1.);
+          #include <colorspace_fragment>
+        }`,
+    }));
+    this.mesh.renderOrder = 8;
+    this.mesh.visible = false;
+    scene.add(this.mesh);
+  }
+  fire(x: number, z: number) { this.mesh.position.set(x, 0, z); this.u.life.value = 1; }
+  update(dt: number) {
+    this.u.time.value += dt;
+    this.u.life.value = Math.max(0, this.u.life.value - dt / 1.1);
+    const k = this.u.life.value;
+    this.mesh.visible = k > 0.01;
+    this.mesh.scale.set(1.2 + k * 2.6, 60, 1.2 + k * 2.6);
   }
 }

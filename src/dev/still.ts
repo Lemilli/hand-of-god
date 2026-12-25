@@ -24,5 +24,9 @@ export class Still {
     this.game.render(this.gl);
   }
 
+  /** Hands pulled back by this much, 0..1. */
+  wind(v: number) { this.game.meteors.charge = v; }
+  push(charge = 1) { this.game.shove({ charge, two: true }); }
+
   slap(): GestureEvent { return { type: 'slap', x: this.s.x, y: this.s.y, vx: 0, vy: 0 }; }
 }

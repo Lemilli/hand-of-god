@@ -52,6 +52,7 @@ Google's ready-made Gesture Recognizer knows still poses only (fist, open palm, 
 
 ### Gestures
 
+- **Tear the giant apart.** Instead of the last push, grab it with both hands and spread them. Could be a rare upgrade. The push fight itself was built on 25 December 2026.
 - **Edge of the hand as a broom.** In the Playground as an experiment. The model sees the edge only when the hand turns one way, not the other. Decide after a test on real hands whether it joins the nights.
 - Flick a finger to shoot one imp. Rub the palm to put out a fire. Wave to make wind for boats.
 - Only add a gesture if it is big, obvious and cannot be confused with a pinch or a fist.

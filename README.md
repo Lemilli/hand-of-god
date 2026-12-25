@@ -41,11 +41,14 @@ If the page does not open, check that the computer's firewall allows Node.js, an
 | Grab everyone in the big circle | Close the whole hand | Hold the right button | Add a second finger |
 | Throw | Swing and part the fingers a little | Let go while moving | Let go while moving |
 | Shield against meteors | Hold the open palm under it, both palms for a giant | Hold the button on the circle | Hold a finger on the circle |
+| Push a giant meteor away | Move your palms back, then push them to the camera | Let go for a moment, then press again | Lift the finger for a moment, then press again |
 | Slap | Push the open palm towards the camera, fast | Quick right click, Space or a quick click | Tap, or the red button |
 
 Green rings show where a carried villager is useful. On the tower they throw rocks. In the ring of a damaged house they become a builder: they repair it and then run to the next damaged house by themselves.
 
-The yellow ring sits on whoever a pinch would take, and that enemy freezes in fear, so there is no need to aim exactly. **Meteors.** A red circle shows where one will land. An open palm above it raises a shield. A slap in the last half second is a perfect hit and knocks it into the sky. From night 2 there is a giant: hold it with both palms and push it back, which also blows every enemy off the island. One palm works too, but takes much longer.
+The yellow ring sits on whoever a pinch would take, and that enemy freezes in fear, so there is no need to aim exactly. **Meteors.** A red circle shows where one will land. An open palm above it raises a shield. A slap in the last half second is a perfect hit and knocks it into the sky. 
+
+**The giant.** From night 2 a giant meteor comes. Catch it with both palms, then pump it: pull your hands back to gather light, push them to the camera to hit. Three good pushes break its fall. A push right when it lands on the shield counts double. Then the world goes dark and one last push sends it into space and every enemy off the island. A small move of the hands is enough. If you only hold, the shield breaks after about 16 seconds. One palm works too, but needs about five pushes.
 
 **Rest.** With a camera, time stands still whenever your hand is down. The game says "Rest your hand" between waves, when nothing attacks, but you can lower it at any moment. Raise it again to go on.
 

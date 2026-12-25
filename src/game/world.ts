@@ -45,6 +45,10 @@ export class World {
   };
   /** 0..1, a giant is coming: the whole world turns red. */
   menace = 0;
+  /** 0..1, everything goes dark for the finale. */
+  dark = 0;
+  /** 0..1, for a moment it is broad daylight. */
+  blaze = 0;
   private towerCall!: THREE.Mesh;
   private windowMat = new THREE.MeshBasicMaterial({ color: 0xffc65c });
 
@@ -231,7 +235,7 @@ export class World {
 
   /** @param k 0 sunset, 0.5 deep night, 1 sunrise */
   setNight(k: number) {
-    const night = Math.sin(Math.PI * THREE.MathUtils.clamp(k, 0, 1)) ** 0.55;
+    const night = (Math.sin(Math.PI * THREE.MathUtils.clamp(k, 0, 1)) ** 0.55) * (1 - Math.min(1, this.blaze * 1.6));
     const warm = k < 0.5 ? new THREE.Color(0xffb070) : new THREE.Color(0xffd08a);
     const c = (day: number, dark: number) => new THREE.Color(day).lerp(new THREE.Color(dark), night);
     this.sun.color.copy(warm).lerp(new THREE.Color(0xa9c6ff), night);
@@ -247,6 +251,13 @@ export class World {
     this.seaU.haze.value.copy(c(0xf5b98a, 0x1c3266));
     this.scene.background = this.seaU.haze.value;
     this.windowMat.color.set(0xffc65c).multiplyScalar(0.7 + night * 0.9);
+    if (this.blaze > 0.01) { this.sun.intensity += this.blaze * 2.2; this.hemi.intensity += this.blaze * 0.8; }
+    if (this.dark > 0.01) {
+      const k2 = 1 - this.dark * 0.86;
+      this.sun.intensity *= k2; this.hemi.intensity *= k2;
+      for (const c of [this.seaU.shallow.value, this.seaU.deep.value, this.seaU.foam.value, this.seaU.haze.value]) c.multiplyScalar(1 - this.dark * 0.8);
+      this.windowMat.color.multiplyScalar(1 - this.dark * 0.5);
+    }
     if (this.menace > 0.01) {
       this.sun.color.lerp(RED, this.menace * 0.6);
       this.hemi.color.lerp(RED, this.menace * 0.45);

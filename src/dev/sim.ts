@@ -35,7 +35,7 @@ export function simulateNight(game: Game, seed: number, p: Player | null, night 
   let plan: { to: { x: number; y: number }; from: { x: number; y: number }; t: number; type: 'pinch' | 'fist' | 'slap'; job?: { x: number; z: number } } | null = null;
   let carry: { t: number; vx: number; vy: number; job?: { x: number; z: number }; from: { x: number; y: number } } | null = null;
   const TRAVEL = 0.45;
-  let judged: Meteor | null = null, guarding = false, spot = { x: 0, y: 0 };
+  let shove = 1, judged: Meteor | null = null, guarding = false, spot = { x: 0, y: 0 };
   while (game.mode === 'night' && seconds < 170) {
     seconds += dt;
     const events: GestureEvent[] = [];
@@ -89,6 +89,13 @@ export function simulateNight(game: Game, seed: number, p: Player | null, night 
         if (c) plan = { from: { x: s.x, y: s.y }, to: point(c.pos.x + err(), c.height * 0.5, c.pos.z + err()), t: 0, type: crowd(c) > 1 ? (Math.random() < 0.6 ? 'fist' : 'slap') : 'pinch' };
       }
     }
+    // In the giant fight a person winds up and pushes about once per second and a bit, with one hand here.
+    if (p && game.meteors.fight && s.palm) {
+      if ((shove -= dt) <= 0) {
+        shove = 0.8 + p.pause * 0.5;
+        if (Math.random() > p.miss) game.shove({ charge: 0.4 + Math.random() * 0.6, two: p.pause < 1.2 });
+      }
+    } else shove = 1;
     game.update(dt, s, events);
     if (carry && carry.t > 0.2 && events.length) { if (game.held.length) hits++; else { carry = null; s.gesture = 'open'; wait = p!.pause * 0.6; } }
   }

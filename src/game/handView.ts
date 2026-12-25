@@ -41,6 +41,8 @@ export class HandView {
   private pose = { fist: 0, pinch: 0 };
   private size = 0;
   private turn = 0;
+  /** Below 0 the hand is pulled back, above 0 it shoves forward. */
+  thrust = 0;
   /** Slides the picture so that closed fingertips sit exactly on the held creature. */
   private slide = { x: 0, y: 0 };
   private fade = 0;
@@ -155,7 +157,8 @@ export class HandView {
     this.model.group.visible = !usePhoto;
     this.photo.mesh.visible = usePhoto;
     this.photo.setLook(this.tint, (slamming ? 0.15 : 0) + this.shine * 0.35);
-    const scale = PALM * this.fade;
+    const scale = PALM * this.fade * (1 + this.thrust * 0.3);
+    lift += this.thrust * 0.9;
     for (const g of [this.frame, this.photo.mesh]) {
       g.visible = g.visible && this.fade > 0.02;
       g.position.copy(this.grip).y += lift;

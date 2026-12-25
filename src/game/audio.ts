@@ -133,12 +133,62 @@ export class Sound {
     for (let i = 0; i < (big ? 14 : 6); i++) this.hiss('highpass', 5200, 8000, 0.05, 0.16, 0.2 + Math.random() * 0.9);
   }
   giantWin() {
+    this.stopHeart();
     if (!this.ok('giant', 0.5)) return;
+    // A long rumble leaves upwards.
+    this.hiss('lowpass', 200, 3000, 1.6, 0.9); this.tone('sawtooth', 60, 520, 1.5, 0.16); this.tone('sine', 130, 24, 1.3, 1);
     this.shieldHit(1);
     // A choir-like chord opens up.
     [261.6, 329.6, 392, 523.3, 659.3, 784].forEach((f, i) => { this.tone('triangle', f, f, 1.9 - i * 0.12, 0.15, 0.06 + i * 0.045, 4); this.tone('sine', f / 2, f / 2, 2, 0.1, 0.06); });
     this.hiss('bandpass', 300, 3800, 1, 0.5, 0, 0.8);
   }
+
+  /** One push in the fight: every level is a step higher and wider. */
+  shove(level: number, perfect: boolean) {
+    if (!this.ok('shove', 0.1)) return;
+    const f = 98 * 2 ** ([0, 5, 9, 12][Math.min(3, level + (perfect ? 1 : 0))] / 12);
+    this.tone('sine', 95, 30, 0.55, 1);
+    [1, 1.5, 2, 3].forEach((k, i) => { this.tone('sawtooth', f * k * 0.99, f * k, 0.55 + level * 0.12, 0.1 - i * 0.015, 0, 3); });
+    this.hiss('lowpass', 900 + level * 900, 90, 0.4, 0.8);
+    this.hiss('bandpass', 380, 2600 + level * 900, 0.32, 0.4);
+    if (perfect) this.bell(f * 8, 1, 0.24, 0.02);
+  }
+  giantLand() {
+    if (!this.ok('land', 0.1)) return;
+    this.tone('sine', 74, 26, 0.6, 1);
+    this.hiss('lowpass', 420, 50, 0.5, 0.8);
+    this.bell(147, 0.8, 0.12);
+  }
+
+  private wind: { g: GainNode; o: OscillatorNode; f: BiquadFilterNode; n: AudioBufferSourceNode } | null = null;
+  /** Air drawn into the palms while the hands go back, 0 is silent. */
+  windUp(v: number) {
+    if (!this.ctx || (v < 0.02 && !this.wind)) return;
+    if (!this.wind) {
+      const c = this.ctx, g = c.createGain(), o = c.createOscillator(), og = c.createGain(), f = c.createBiquadFilter(), n = c.createBufferSource();
+      g.gain.value = 0; og.gain.value = 0.35; o.type = 'triangle'; f.type = 'bandpass'; f.Q.value = 2.2; n.buffer = this.noiseBuf; n.loop = true;
+      o.connect(og).connect(g); n.connect(f).connect(g); g.connect(this.out); o.start(); n.start();
+      this.wind = { g, o, f, n };
+    }
+    const t = this.ctx.currentTime;
+    this.wind.g.gain.setTargetAtTime(v * 0.3, t, v > 0.02 ? 0.06 : 0.03);
+    this.wind.o.frequency.setTargetAtTime(150 + v * 460, t, 0.05);
+    this.wind.f.frequency.setTargetAtTime(500 + v * 3400, t, 0.05);
+  }
+
+  private heart: GainNode | null = null;
+  /** The world stops: only a heartbeat and a thin high note are left. */
+  finale() {
+    if (!this.ctx || this.muted) return;
+    const c = this.ctx, t = c.currentTime, g = c.createGain();
+    g.gain.value = 1;
+    g.connect(this.out);
+    this.heart = g;
+    const beat = (at: number, vol: number) => { const o = c.createOscillator(), q = c.createGain(); o.frequency.setValueAtTime(78, at); o.frequency.exponentialRampToValueAtTime(34, at + 0.16); q.gain.setValueAtTime(0.0001, at); q.gain.exponentialRampToValueAtTime(vol, at + 0.015); q.gain.exponentialRampToValueAtTime(0.0001, at + 0.22); o.connect(q).connect(g); o.start(at); o.stop(at + 0.25); };
+    for (let i = 0; i < 12; i++) { beat(t + 0.15 + i * 0.72, 0.9); beat(t + 0.37 + i * 0.72, 0.6); }
+    [1174, 1760].forEach((f) => { const o = c.createOscillator(), q = c.createGain(); o.frequency.value = f; q.gain.setValueAtTime(0.0001, t); q.gain.linearRampToValueAtTime(0.022, t + 1.4); o.connect(q).connect(g); o.start(t); o.stop(t + 9); });
+  }
+  private stopHeart() { if (this.heart && this.ctx) { this.heart.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02); this.heart = null; } }
 
   private hum: { g: GainNode; o: OscillatorNode[] } | null = null;
   /** Soft tone of a raised shield, 0 is silent. */

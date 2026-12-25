@@ -15,14 +15,18 @@ export function banner(text: string, more = '') {
 
 export function popup(text: string, x: number, y: number, kind: string) {
   const box = $('popups'), el = document.createElement('b');
+  // The launch of a giant has the screen for itself.
+  if (kind === 'epic') box.replaceChildren(); else if (box.querySelector('.epic')) return;
   if (box.childElementCount > 14) box.firstElementChild?.remove();
   // A new combo replaces the previous one instead of piling up on it.
   if (kind === 'big') box.querySelectorAll('.big').forEach((e) => e.remove());
   el.textContent = text;
   el.className = kind;
-  el.style.left = `${Math.min(92, Math.max(8, x * 100))}%`;
   el.style.top = `${Math.min(94, Math.max(12, y * 100))}%`;
   box.append(el);
+  // Long words must not be cut by the edge of a phone.
+  const half = el.offsetWidth / 2 + 6;
+  el.style.left = `${Math.max(half, Math.min(innerWidth - half, x * innerWidth))}px`;
   setTimeout(() => el.remove(), 1100);
 }
 

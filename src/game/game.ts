@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import type { GestureEvent, HandState } from '../input/gestures.ts';
 import type { Crop } from '../input/processor.ts';
+import type { PushEvent } from '../input/push.ts';
 import { Sound } from './audio.ts';
 import { Creature, type Kind } from './creature.ts';
 import { Fx } from './fx.ts';
@@ -29,6 +30,7 @@ export type GameNews =
   | { type: 'meteor'; giant: boolean }
   | { type: 'block'; giant: boolean; perfect: boolean }
   | { type: 'crash'; giant: boolean }
+  | { type: 'fight'; what: 'catch' | 'push' | 'perfect' | 'final' }
   | { type: 'sweep'; count: number }
   | { type: 'wave'; index: number }
   | { type: 'rest' }
@@ -60,7 +62,7 @@ export class Game {
   clock = 0;
   tally = zero();
   onNews: ((n: GameNews) => void) | null = null;
-  onPopup: ((text: string, at: THREE.Vector3, kind: 'good' | 'big' | 'bad' | 'info') => void) | null = null;
+  onPopup: ((text: string, at: THREE.Vector3, kind: 'good' | 'big' | 'epic' | 'bad' | 'info') => void) | null = null;
   /** A target circle is under this point: a press there raises the shield. */
   underMeteor(x: number, y: number): MeteorKind | null {
     const p = this.at(x, y, HOVER, new THREE.Vector3());
@@ -105,6 +107,11 @@ export class Game {
   private tmp = new THREE.Vector3();
   private grip = new THREE.Vector3(0, HOVER, 0);
   private otherGrip = new THREE.Vector3();
+  /** 0..1, how far the camera has moved towards the giant. */
+  private close = 0;
+  private kick = 0;
+  private closeAt = new THREE.Vector3();
+  private look = new THREE.Vector3();
   private ground = new THREE.Vector3();
   private lift = 0;
   private lastGrip = new THREE.Vector3();
@@ -124,10 +131,15 @@ export class Game {
         this.onPopup?.(perfect ? 'PERFECT!' : 'BLOCKED!', new THREE.Vector3(m.x, 3.4, m.z), 'big');
         this.onNews?.({ type: 'block', giant: false, perfect });
       },
+      fight: (what) => {
+        const m = this.meteors.giant;
+        if (what === 'perfect') { this.tally.score += 40; if (m) this.onPopup?.('PERFECT PUSH!', new THREE.Vector3(m.x, 5.5, m.z), 'big'); }
+        this.onNews?.({ type: 'fight', what });
+      },
       flung: (m, two) => {
         this.tally.blocked++;
         this.tally.score += 200;
-        this.onPopup?.(two ? 'GODLIKE PUSH!' : 'PUSHED BACK!', new THREE.Vector3(m.x, 5, m.z), 'big');
+        this.onPopup?.(two ? 'INTO SPACE!' : 'PUSHED BACK!', new THREE.Vector3(m.x, 5, m.z), 'epic');
         this.shockwave(m.x, m.z);
         this.onNews?.({ type: 'block', giant: true, perfect: two });
       },
@@ -173,7 +185,7 @@ export class Game {
     for (const r of this.rocks) this.world.scene.remove(r.mesh);
     this.rocks = []; this.slams = [];
     this.meteors.clear();
-    this.world.menace = this.nextStar = 0;
+    this.world.menace = this.world.dark = this.world.blaze = this.nextStar = this.close = 0;
     this.world.resetHouses();
     this.houseBodies.forEach((b) => b.setEnabled(true));
     this.clock = this.spawned = this.combo = 0;
@@ -247,9 +259,13 @@ export class Game {
   }
 
   update(real: number, s: HandState, events: GestureEvent[], mirror = true, crop: Crop | null = null, other: OtherHand | null = null) {
-    const cam = this.camera;
-    cam.position.copy(this.camBase);
-    cam.lookAt(this.lookAt);
+    const cam = this.camera, fight = this.meteors.fight, star = this.meteors.giant;
+    // The camera leans in during the fight, most of all before the last push.
+    this.close += ((fight ? (fight.stage === 'final' ? 1 : 0.4 + fight.level * 0.12) : 0) - this.close) * Math.min(1, real * (fight ? 2.6 : 3.4));
+    if (star) this.closeAt.set(star.x, 1.5, star.z);
+    cam.position.copy(this.camBase).lerp(this.tmp.copy(this.closeAt).add(this.camBase).sub(this.lookAt), this.close * 0.55);
+    cam.position.lerp(this.closeAt, this.close * 0.24);
+    cam.lookAt(this.look.copy(this.lookAt).lerp(this.closeAt, this.close * 0.55));
     cam.updateMatrixWorld();
 
     this.clockReal += real;
@@ -257,7 +273,7 @@ export class Game {
     for (const e of events) this.handle(e);
 
     // While a giant hangs on the shield the rest of the world crawls: this moment is about the hands.
-    const dt = real * this.timeScale * this.fx.slow * (this.meteors.giant?.state === 'held' ? 0.3 : 1);
+    const dt = real * this.timeScale * this.fx.slow * (this.meteors.fight ? (this.meteors.fight.stage === 'final' ? 0.03 : 0.3) : 1);
     this.time += dt;
     this.slamReady = Math.max(0, this.slamReady - real);
     this.lift += ((this.held.length ? 1 : 0) - this.lift) * Math.min(1, real * 10);
@@ -300,10 +316,17 @@ export class Game {
     }
     this.meteors.update(dt, real * this.timeScale, palms, cam);
     const giant = this.meteors.giant;
+    this.world.dark = this.meteors.dark;
+    this.world.blaze = this.meteors.blaze;
     this.world.menace += ((giant ? 1 : 0) - this.world.menace) * Math.min(1, real * 2.5);
     if (this.mode === 'practice') this.world.setNight(0);
+    // The hands on the screen wind up and shove together with the real ones.
+    this.kick *= Math.exp(-real * 5.5);
+    const thrust = this.meteors.fight || this.kick > 0.05 ? this.kick * 1.25 - this.meteors.charge * 0.55 * (1 - this.kick) : 0;
+    for (const h of [this.hand, this.otherHand]) h.thrust += (thrust - h.thrust) * Math.min(1, real * 22);
     this.fx.face.copy(cam.quaternion);
-    this.fx.update(dt, real);
+    // Sparks keep their own pace in the fight, otherwise they pile up into a white blur.
+    this.fx.update(this.meteors.fight ? real * this.timeScale * this.fx.slow * (this.meteors.fight.stage === 'final' ? 0.35 : 0.95) : dt, real);
     if (this.time > this.comboUntil) this.combo = 0;
 
     this.hand.update(real, s, mirror, crop, cam, this.grip, this.ground, this.candidate && { ...this.candidate.pos, r: this.candidate.stats.scale }, this.zone, this.held.length);
@@ -426,6 +449,13 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- hand
+
+  /** Hands pushed towards the camera while a giant hangs on the shield. */
+  shove(p: PushEvent) {
+    if (!this.meteors.fight) return;
+    this.meteors.shove(p);
+    this.kick = 1;
+  }
 
   private handle(e: GestureEvent) {
     if (e.type === 'pinchStart') this.grab(e);

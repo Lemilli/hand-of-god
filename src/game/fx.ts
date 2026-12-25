@@ -59,7 +59,10 @@ export class Fx {
       const a = Math.random() * 6.28, v = speed * (0.3 + Math.random() * 0.8);
       Object.assign(pool.bits[k], { life: life * (0.6 + Math.random() * 0.6), size: size * (0.5 + Math.random()), x, y, z, vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: up * (0.35 + Math.random() * 0.85), g, spin: Math.random() * 9, drag });
       pool.bits[k].max = pool.bits[k].life;
-      pool.mesh.setColorAt(k, this.col.set(Array.isArray(color) ? color[i % color.length] : color));
+      this.col.set(Array.isArray(color) ? color[i % color.length] : color);
+      // Glowing bits add up, so each one is dimmer. A single flare keeps its strength.
+      if (o.glow && n > 1) this.col.multiplyScalar(0.55);
+      pool.mesh.setColorAt(k, this.col);
     }
     pool.mesh.instanceColor!.needsUpdate = true;
   }
@@ -74,6 +77,15 @@ export class Fx {
   /** A ball of light that is gone in a blink. */
   flare(x: number, y: number, z: number, size: number, color: THREE.ColorRepresentation, life = 0.3) {
     this.burst(x, y, z, 1, color, { speed: 0.01, up: 0.01, size, life, g: 0, glow: true });
+  }
+
+  /** One spark that flies exactly from one point to another. */
+  stream(x: number, y: number, z: number, tx: number, ty: number, tz: number, color: THREE.ColorRepresentation, size: number, life: number) {
+    const pool = this.glow, k = pool.next;
+    pool.next = (k + 1) % pool.bits.length;
+    Object.assign(pool.bits[k], { life, max: life, size, x, y, z, vx: (tx - x) / life, vy: (ty - y) / life, vz: (tz - z) / life, g: 0, spin: 0, drag: 0 });
+    pool.mesh.setColorAt(k, this.col.set(color).multiplyScalar(0.6));
+    pool.mesh.instanceColor!.needsUpdate = true;
   }
 
   splash(x: number, z: number, y: number, k = 1) {

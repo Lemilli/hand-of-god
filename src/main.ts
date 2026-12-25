@@ -5,13 +5,16 @@ import { Camera, CAMERA_ERROR_TEXT, CameraFailure } from './input/camera.ts';
 import { HandEngine, type HandState } from './input/gestures.ts';
 import { cameraHint } from './input/hints.ts';
 import { BONES, type HandFrame } from './input/landmarks.ts';
+import { measureHand } from './input/metrics.ts';
 import { PointerInput } from './input/pointer.ts';
+import { PushSensor } from './input/push.ts';
 import type { Crop, ProcessResult } from './input/processor.ts';
 import { Tracker } from './input/tracker.ts';
 import { Debug } from './ui/debug.ts';
 import { $, banner, card, popup } from './ui/dom.ts';
 import { type Recording, scoreRecording } from './input/recording.ts';
 import { Recorder, saveRecording } from './ui/recorder.ts';
+import { showFight } from './ui/fight.ts';
 import { loadTuning, Playground } from './ui/playground.ts';
 import { type InputMode, Tutorial } from './ui/tutorial.ts';
 
@@ -28,6 +31,8 @@ const tracker = new Tracker();
 const engine = new HandEngine();
 /** The second hand can only hold a shield. */
 const engine2 = new HandEngine();
+/** Feels the hands pumping during a giant fight. A new one for every fight. */
+let pump: PushSensor | null = null;
 const pointer = new PointerInput(stage);
 const debug = new Debug();
 const touchDevice = matchMedia('(pointer: coarse)').matches;
@@ -57,6 +62,10 @@ tracker.onResult = (r, t) => {
   engine2.calibration = engine.calibration;
   engine2.ingest(r.second?.frame ?? null, t);
   engine2.drain();
+  if (pump) {
+    pump.feed(t, [r.frame && measureHand(r.frame), r.second ? measureHand(r.second.frame) : null]);
+    for (const p of pump.drain()) game.shove(p);
+  }
   if (r.second?.crop) { game.otherHand.setPhoto(r.second.crop); crop2 = r.second.cropRect; }
   game.hand.tooDark = game.otherHand.tooDark = r.light === 'dark';
   if (r.crop) { game.hand.setPhoto(r.crop); crop = r.cropRect; }
@@ -268,7 +277,7 @@ game.onNews = (n) => {
   if (n.type === 'rest') banner('Rest your hand', input === 'camera' ? 'Lower it: time stands still until you raise it again' : 'A short break before the next wave');
   if (n.type === 'meteor' && scene !== 'lesson') {
     if (!n.giant) banner('Meteor!', input === 'camera' ? 'Open your palm under it' : 'Hold on the red circle');
-    else banner('GIANT METEOR!', input === 'camera' ? 'Hold both open palms under it and push it back' : 'Hold on the red circle and do not let go');
+    else banner('GIANT METEOR!', input === 'camera' ? 'Catch it with both open palms' : 'Press on the red circle and hold');
   }
   if (n.type === 'over') {
     scene = 'over';
@@ -442,16 +451,42 @@ function adaptQuality(dtMs: number) {
   if (slowFrames > 60 && pixelRatio > 1) { trial = { ratio: pixelRatio, fps: debug.fps, frames: 0 }; pixelRatio = Math.max(1, pixelRatio * 0.75); resize(); }
 }
 
+let wasPressed = false, letGoAt = 0, giantAt = -1e9;
+function fightInput(now: number, s: HandState, other: HandState | null) {
+  if (input === 'camera') {
+    pump ??= new PushSensor();
+    game.meteors.charge = pump.charge;
+    // Close to the lens fingers leave the picture, so any hand that is not a fist holds the shield.
+    for (const h of [s, other]) if (h?.present && (h.metrics?.fist ?? 0) < 0.5) h.palm = true;
+    return;
+  }
+  // Mouse and touch: letting go winds up, pressing pushes.
+  const down = pointer.pressed;
+  if (wasPressed && !down) letGoAt = now;
+  const charge = Math.min(1, (now - letGoAt) / 450);
+  if (!wasPressed && down) game.shove({ charge, two: true });
+  wasPressed = down;
+  game.meteors.charge = down ? 0 : charge;
+  s.palm = down || now - letGoAt < 1100;
+}
+
 function step(dt: number, now: number) {
   const s = current(now);
-  const events = input === 'camera' ? engine.drain() : pointer.drain();
+  let events = input === 'camera' ? engine.drain() : pointer.drain();
+  const other = tracker.two ? engine2.sample(now) : null;
+  if (game.meteors.fight) {
+    // Both hands belong to the giant now.
+    if (input === 'camera') events = events.filter((e) => e.type === 'found' || e.type === 'lost');
+    fightInput(now, s, other);
+  } else { pump = null; game.meteors.charge = 0; wasPressed = pointer.pressed; letGoAt = now; }
   for (const e of events) { if (e.type === 'lost') debug.losses++; if ((e.type === 'pinchEnd' || e.type === 'fistEnd') && e.byLoss) debug.drops++; }
   engine.carrying = game.held.length > 0;
   if (!paused) play?.events(events);
   if (input !== 'camera' && scene !== 'lesson' && scene !== 'night' && scene !== 'play' && scene !== 'record') s.present = false;
   engine.blades = scene === 'play';
-  // A giant is worth the price of looking for the second hand.
-  tracker.two = input === 'camera' && !!game.meteors.giant;
+  // A giant is worth the price of looking for the second hand. Both stay to enjoy the launch.
+  if (game.meteors.giant) giantAt = now;
+  tracker.two = input === 'camera' && now - giantAt < 1800;
 
   if (!paused) {
     // Without a hand the world waits: losing the camera must not lose the round.
@@ -462,7 +497,7 @@ function step(dt: number, now: number) {
     // Short gaps, for example in a fast throw, get no message.
     waitingSince = lost ? waitingSince || now : 0;
     waiting = lost && now - waitingSince > 700;
-    game.update(dt, s, events, engine.mirror, input === 'camera' ? crop : null, tracker.two ? { state: engine2.sample(now), crop: crop2 } : null);
+    game.update(dt, s, events, engine.mirror, input === 'camera' ? crop : null, other ? { state: other, crop: crop2 } : null);
     lesson?.update(dt, s);
     play?.update(dt, s);
     if (recorder) { const r = recorder; r.update(now, s.present, s.frame?.handed === 'Left'); if (r.done) void finishRecording(r); }
@@ -508,6 +543,7 @@ function step(dt: number, now: number) {
   }
   updateHint(now, s);
   updateCalm(s);
+  showFight(paused ? null : game.meteors.fight, game.meteors.charge, input === 'camera');
   debug.show(now, () => report(s));
 }
 
@@ -527,7 +563,8 @@ if (import.meta.env.DEV) {
     const fake = new FakeCamera();
     camera.source = async () => fake.stream();
     const { FakePlayer } = await import('./dev/fakePlayer.ts');
-    Object.assign(window, { fake, hand: new FakePlayer(fake, () => engine.sample(performance.now())) });
+    const { VirtualCamera } = await import('./dev/virtualCamera.ts');
+    Object.assign(window, { fake, hand: new FakePlayer(fake, () => engine.sample(performance.now())), virtual: new VirtualCamera(fake, tracker, step) });
   }
 }
 
