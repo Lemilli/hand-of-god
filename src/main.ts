@@ -174,7 +174,7 @@ function startPlayground() {
   play = new Playground(game, engine, input === 'camera');
 }
 
-/** Two guided minutes that show how well the gestures work for this hand, camera and light. */
+/** A guided recording that shows how well the gestures work for this hand, camera and light. */
 function startRecording() {
   if (input !== 'camera') return;
   card(null);
@@ -280,6 +280,8 @@ $('btnDebug').onclick = () => toggleDebug();
 $('skip').onclick = () => (goal === 'play' ? startPlayground() : startNight());
 $('playNight').onclick = startNight;
 $('playRecord').onclick = startRecording;
+$('recStart').onclick = () => { $('recStart').blur(); recorder?.start(); };
+$('recAgain').onclick = () => recorder?.again();
 $('recStop').onclick = () => { if (recorder) void finishRecording(recorder); };
 $('smash').addEventListener('pointerdown', (e) => { e.stopPropagation(); pointer.smash(); });
 stage.addEventListener('pointerdown', () => {
@@ -292,6 +294,7 @@ function toggleDebug() { $('debug').hidden = !$('debug').hidden; }
 
 addEventListener('keydown', (e) => {
   if (e.repeat || e.metaKey || e.ctrlKey) return;
+  if (recorder) { if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); recorder.start(); } return; }
   if (e.code === 'KeyD' || e.code === 'Backquote') toggleDebug();
   else if (e.code === 'KeyP' || e.code === 'Escape') setPaused(!paused);
   else if (e.code === 'KeyS') toggleSound();
@@ -407,7 +410,7 @@ function step(dt: number, now: number) {
     game.update(dt, s, events, engine.mirror, input === 'camera' ? crop : null);
     lesson?.update(dt, s);
     play?.update(dt, s);
-    if (recorder) { const r = recorder; r.update(now, s.present); if (r.done) void finishRecording(r); }
+    if (recorder) { const r = recorder; r.update(now, s.present, s.frame?.handed === 'Left'); if (r.done) void finishRecording(r); }
     if (lesson?.done) {
       // What the player set in the playground wins over the calibration.
       Object.assign(engine.thresholds, loadTuning());

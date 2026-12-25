@@ -6,20 +6,22 @@ export type CueKind = 'pinch' | 'open' | 'throw' | 'close' | 'slap';
 export interface Cue { t: number; do: CueKind }
 export interface TakeScript { id: string; icon: string; title: string; text: string; ms: number; cues: Cue[] }
 
+/** The first request comes after a quiet moment, the rest in an unhurried rhythm. */
+const LEAD = 2500;
 const repeat = (n: number, every: number, steps: [CueKind, number][]): Cue[] =>
-  Array.from({ length: n }, (_, i) => steps.map(([kind, at]) => ({ t: 1000 + i * every + at, do: kind }))).flat();
+  Array.from({ length: n }, (_, i) => steps.map(([kind, at]) => ({ t: LEAD + i * every + at, do: kind }))).flat();
 
-/** About two minutes with the pauses. The last two takes have no gestures at all: they catch false alarms. */
+/** The player starts every task, so there is time to read. The last two have no gestures at all: they catch false alarms. */
 export const TAKES: TakeScript[] = [
-  { id: 'pinch', icon: '🤏', title: 'Pinch, then let go a little', text: 'Part your fingers only slightly, the way you would drop a crumb.', ms: 14000, cues: repeat(5, 2600, [['pinch', 0], ['open', 1300]]) },
-  { id: 'throw', icon: '🌊', title: 'Pinch, then throw', text: 'Swing in any direction and let go on the way.', ms: 15500, cues: repeat(5, 2900, [['pinch', 0], ['throw', 1400]]) },
-  { id: 'close', icon: '✊', title: 'Close the whole hand, then open', text: 'As if you grab everyone at once.', ms: 16600, cues: repeat(6, 2600, [['close', 0], ['open', 1300]]) },
-  { id: 'slap', icon: '🖐️', title: 'Slap', text: 'Push your open palm towards the camera, fast, then pull it back.', ms: 14000, cues: repeat(6, 2100, [['slap', 0]]) },
-  { id: 'reach', icon: '✊', title: 'Reach forward and close your hand', text: 'Move towards the camera while closing, then open and come back.', ms: 11500, cues: repeat(4, 2600, [['close', 0], ['open', 1300]]) },
-  { id: 'carry', icon: '🤏', title: 'Pinch and carry', text: 'Pinch, keep holding and move around until you see "let go".', ms: 9500, cues: [{ t: 1000, do: 'pinch' }, { t: 8200, do: 'open' }] },
-  { id: 'carryAll', icon: '✊', title: 'Close your hand and carry', text: 'Keep it closed and move around until you see "let go".', ms: 8500, cues: [{ t: 1000, do: 'close' }, { t: 7200, do: 'open' }] },
+  { id: 'pinch', icon: '🤏', title: 'Pinch, then let go a little', text: 'Bring thumb and finger together, then part them only slightly.', ms: 18500, cues: repeat(4, 4000, [['pinch', 0], ['open', 2000]]) },
+  { id: 'throw', icon: '🌊', title: 'Pinch, then throw', text: 'Pinch, then swing to any side and let go on the way.', ms: 20500, cues: repeat(4, 4500, [['pinch', 0], ['throw', 2200]]) },
+  { id: 'close', icon: '✊', title: 'Close your hand, then open it', text: 'Close the whole hand, as if you grab everyone at once.', ms: 18500, cues: repeat(4, 4000, [['close', 0], ['open', 2000]]) },
+  { id: 'slap', icon: '🖐️', title: 'Slap', text: 'Push your open palm towards the camera, fast, then pull it back.', ms: 17500, cues: repeat(5, 3000, [['slap', 0]]) },
+  { id: 'reach', icon: '✊', title: 'Reach forward and close your hand', text: 'Move towards the camera while closing. Then open and come back.', ms: 16000, cues: repeat(3, 4500, [['close', 0], ['open', 2200]]) },
+  { id: 'carry', icon: '🤏', title: 'Pinch and carry', text: 'Pinch and hold. Move your hand around until the end, then let go.', ms: 11500, cues: [{ t: LEAD, do: 'pinch' }, { t: 9500, do: 'open' }] },
+  { id: 'carryAll', icon: '✊', title: 'Close your hand and carry', text: 'Close and hold. Move your hand around until the end, then open.', ms: 11000, cues: [{ t: LEAD, do: 'close' }, { t: 9000, do: 'open' }] },
   { id: 'move', icon: '👋', title: 'Just move your open hand', text: 'No gestures. Slow, fast, to the edges, any way you like.', ms: 12000, cues: [] },
-  { id: 'lean', icon: '👋', title: 'Slowly closer, back, and tilt', text: 'No gestures. Move your hand to the camera and back without a jerk, turn it a little.', ms: 8000, cues: [] },
+  { id: 'lean', icon: '👋', title: 'Slowly closer and back', text: 'No gestures. Move your hand to the camera and back without a jerk.', ms: 10000, cues: [] },
 ];
 
 /** One camera result: 21 points in the picture and in 3D, as flat number lists. No image. */
@@ -46,7 +48,7 @@ export interface Score { rows: ScoreRow[]; extras: Extra[]; /** Events nobody as
 
 const NAMES: Record<CueKind, string> = { pinch: 'Pinch', open: 'Let go', throw: 'Throw', close: 'Grab all', slap: 'Slap' };
 /** People move a bit before the cue, because they see it coming, or up to a second after. */
-const EARLY = 400, LATE = 1150;
+const EARLY = 400, LATE = 1500;
 
 function fits(e: GestureEvent, kind: CueKind) {
   if (kind === 'pinch') return e.type === 'pinchStart';

@@ -4,7 +4,7 @@ import { type Delegate, HandProcessor } from '../input/processor.ts';
 import { packFrame, type RecordedTake, type Recording, scoreRecording, TAKES } from '../input/recording.ts';
 import { Tracker } from '../input/tracker.ts';
 import { poseHand } from '../input/syntheticHand.ts';
-import { actorPose } from './actor.ts';
+import { actorPose } from '../input/actor.ts';
 import { FakeCamera, type FakePose } from './fakeCamera.ts';
 
 /** Developer page: open /bench.html while the dev server runs. Uses a drawn hand, not a person. */

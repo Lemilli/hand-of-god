@@ -50,7 +50,7 @@ Keys: `D` debug panel, `P` pause, `S` sound, `R` restart the night, `C` calibrat
 
 ## Recording gestures
 
-In the Playground with a camera, "Record my gestures" is a guided two-minute test: pinch, throw, grab all, slap, carry, and moving with no gesture at all. At the end it shows how many gestures were understood and how many happened by mistake.
+In the Playground with a camera, "Record my gestures" is a guided test at your own pace, 9 short tasks. Each one waits for Start and a drawn hand shows the movement: pinch, throw, grab all, slap, carry, and moving with no gesture at all. At the end it shows how many gestures were understood and how many happened by mistake.
 
 It saves only 21 points per camera frame into `recordings/`, with no picture. The file is saved after every task, so "Stop" or a closed tab keeps what is already done. The folder is ignored by git. After any change to the gesture code,
 

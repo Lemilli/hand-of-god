@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actorPose } from '../src/dev/actor.ts';
+import { actorPose } from '../src/input/actor.ts';
 import { DEFAULT_THRESHOLDS } from '../src/input/gestures.ts';
 import { type Cue, packFrame, type Recording, scoreRecording, TAKES } from '../src/input/recording.ts';
 import { syntheticFrame } from '../src/input/syntheticHand.ts';
@@ -22,7 +22,7 @@ describe('recording', () => {
   it('scores a person who does everything right', () => {
     for (const late of [0, 250, 500]) {
       const s = scoreRecording(record(late));
-      expect(s.rows.map((r) => `${r.name} ${r.right}/${r.total}`)).toEqual(['Pinch 11/11', 'Let go 17/17', 'Throw 5/5', 'Grab all 11/11', 'Slap 6/6']);
+      expect(s.rows.map((r) => `${r.name} ${r.right}/${r.total}`)).toEqual(['Pinch 9/9', 'Let go 13/13', 'Throw 4/4', 'Grab all 8/8', 'Slap 5/5']);
       expect(s.extras).toEqual([]);
       expect(s.seen).toBe(1);
       expect(s.stalls).toBe(0);
@@ -44,14 +44,14 @@ describe('recording', () => {
 
   it('notices a missed gesture', () => {
     const s = scoreRecording(record(200, 'slap'));
-    expect(s.rows.find((r) => r.name === 'Slap')).toMatchObject({ right: 5, total: 6 });
+    expect(s.rows.find((r) => r.name === 'Slap')).toMatchObject({ right: 4, total: 5 });
   });
 
   it('notices gestures nobody asked for', () => {
     const rec = record(200), slaps = rec.takes.find((t) => t.id === 'slap')!;
     rec.takes.find((t) => t.id === 'move')!.frames = slaps.frames;
     const s = scoreRecording(rec);
-    expect(s.extras.length).toBe(6);
+    expect(s.extras.length).toBe(5);
     expect(s.extras.every((e) => e.take === 'move' && e.type === 'slap')).toBe(true);
   });
 
@@ -60,7 +60,7 @@ describe('recording', () => {
     rec.takes[0].frames = rec.takes[0].frames.map((f, i) => (i % 9 ? f : { t: f.t, hand: null }));
     const s = scoreRecording(JSON.parse(JSON.stringify(rec)) as Recording);
     expect(s.seen).toBeLessThan(1);
-    expect(s.rows[0].right).toBeGreaterThanOrEqual(11);
+    expect(s.rows[0].right).toBeGreaterThanOrEqual(8);
     expect(Object.keys(rec.takes[1].frames[0].hand!).sort()).toEqual(['handed', 'lm', 'score', 'world']);
   });
 
@@ -70,9 +70,11 @@ describe('recording', () => {
     expect(scoreRecording(rec).stalls).toBeGreaterThan(5);
   });
 
-  it('takes about two minutes', () => {
-    const total = TAKES.reduce((s, t) => s + t.ms + 3200, 0) / 1000;
-    expect(total).toBeGreaterThan(90);
-    expect(total).toBeLessThan(140);
+  it('is unhurried: a quiet start and at least two seconds between requests', () => {
+    for (const take of TAKES) {
+      take.cues.forEach((c, i) => expect(c.t - (i ? take.cues[i - 1].t : 0), take.id).toBeGreaterThanOrEqual(2000));
+      if (take.cues.length) expect(take.ms - take.cues[take.cues.length - 1].t).toBeGreaterThanOrEqual(1500);
+    }
+    expect(TAKES.reduce((s, t) => s + t.ms, 0) / 1000).toBeLessThan(150);
   });
 });
