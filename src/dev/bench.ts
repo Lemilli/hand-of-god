@@ -155,7 +155,7 @@ async function playScript(light = 0.35, noise = 0.03, look: Partial<FakePose> = 
     takes.push({ id: s.id, cues: s.cues, frames });
   }
   p.close();
-  const rec: Recording = { version: 1, date: '', aspect: 4 / 3, mirror: true, light: luma, camera: 'drawn hand', calibration: null, thresholds: { ...DEFAULT_THRESHOLDS }, takes };
+  const rec: Recording = { id: '2000-01-01-00-00-00', version: 1, date: '', aspect: 4 / 3, mirror: true, light: luma, camera: 'drawn hand', calibration: null, thresholds: { ...DEFAULT_THRESHOLDS }, takes };
   return { rec, score: scoreRecording(rec) };
 }
 

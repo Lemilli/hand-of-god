@@ -26,6 +26,8 @@ export const TAKES: TakeScript[] = [
 export interface RecordedFrame { t: number; hand: null | { lm: number[]; world: number[]; score: number; handed: 'Left' | 'Right' } }
 export interface RecordedTake { id: string; cues: Cue[]; frames: RecordedFrame[] }
 export interface Recording {
+  /** Also the file name, so a later save of the same recording replaces the earlier one. */
+  id: string;
   version: 1; date: string; aspect: number; mirror: boolean; light: number; camera: string;
   calibration: Calibration | null; thresholds: Thresholds; takes: RecordedTake[];
 }

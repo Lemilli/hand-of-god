@@ -52,7 +52,7 @@ Keys: `D` debug panel, `P` pause, `S` sound, `R` restart the night, `C` calibrat
 
 In the Playground with a camera, "Record my gestures" is a guided two-minute test: pinch, throw, grab all, slap, carry, and moving with no gesture at all. At the end it shows how many gestures were understood and how many happened by mistake.
 
-It saves only 21 points per camera frame into `recordings/`, with no picture. The folder is ignored by git. After any change to the gesture code,
+It saves only 21 points per camera frame into `recordings/`, with no picture. The file is saved after every task, so "Stop" or a closed tab keeps what is already done. The folder is ignored by git. After any change to the gesture code,
 
 ```bash
 npm run replay

@@ -181,25 +181,39 @@ function startRecording() {
   keepAwake();
   scene = 'record'; play = null;
   game.practice();
-  recorder = new Recorder();
-  recorder.onCue = () => game.sound.cue();
+  const r = recorder = new Recorder(), now = new Date();
+  const id = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  recordingId = id;
+  r.onCue = () => game.sound.cue();
+  // Every finished task is saved at once: a closed tab loses only the current one.
+  r.onTake = () => void saveRecording(packRecording(r, id), false);
+}
+
+let recordingId = '';
+
+function packRecording(r: Recorder, id: string): Recording {
+  const v = camera.video;
+  return {
+    id, version: 1, date: new Date().toISOString(), aspect: v.videoWidth / v.videoHeight, mirror: engine.mirror,
+    light: lastResult?.luma ?? 0, camera: `${cameraInfo()}, ${Math.round(tracker.stats.cameraFps)} fps`,
+    calibration: engine.calibration, thresholds: { ...engine.thresholds }, takes: r.takes,
+  };
 }
 
 async function finishRecording(r: Recorder) {
   recorder = null;
-  const v = camera.video;
-  const rec: Recording = {
-    version: 1, date: new Date().toISOString(), aspect: v.videoWidth / v.videoHeight, mirror: engine.mirror,
-    light: lastResult?.luma ?? 0, camera: `${cameraInfo()}, ${Math.round(tracker.stats.cameraFps)} fps`,
-    calibration: engine.calibration, thresholds: { ...engine.thresholds }, takes: r.takes,
-  };
-  const s = scoreRecording(rec), file = await saveRecording(rec);
+  if (!r.takes.length) { startPlayground(); return; }
+  const rec = packRecording(r, recordingId);
+  // Save first: nothing after this line may cost the player two minutes of work.
+  const file = await saveRecording(rec, true);
+  const s = scoreRecording(rec);
   if (scene !== 'record') return;
   card({
-    title: 'Recorded',
+    title: r.done ? 'Recorded' : 'Stopped, the finished part is saved',
     nums: [...s.rows.map((q): [string, string] => [q.name, `${q.right}/${q.total}`]), ['Not asked for', String(s.extras.length)]],
     text: 'Thank you! This is how the game understood your hand.',
-    ...(s.stalls > 3 ? { warn: `The picture stalled ${s.stalls} times, so this score is not reliable. Keep this tab in front and record again.` } : {}), small: `Saved to ${file}. Only points, no video.`,
+    ...(s.stalls > 3 ? { warn: `The picture stalled ${s.stalls} times, so this score is not reliable. Keep this tab in front and record again.` } : {}),
+    small: `Saved to ${file}. Only points, no video.`,
     buttons: [{ label: 'Back to the playground', main: true, run: startPlayground }, { label: 'Record again', run: startRecording }],
   });
 }
@@ -266,7 +280,7 @@ $('btnDebug').onclick = () => toggleDebug();
 $('skip').onclick = () => (goal === 'play' ? startPlayground() : startNight());
 $('playNight').onclick = startNight;
 $('playRecord').onclick = startRecording;
-$('recStop').onclick = startPlayground;
+$('recStop').onclick = () => { if (recorder) void finishRecording(recorder); };
 $('smash').addEventListener('pointerdown', (e) => { e.stopPropagation(); pointer.smash(); });
 stage.addEventListener('pointerdown', () => {
   game.sound.unlock();

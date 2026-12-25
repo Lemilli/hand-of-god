@@ -14,7 +14,7 @@ function perform(take: string, cues: Cue[], ms: number, late: number, skip = -1,
 }
 
 const record = (late: number, skipIn?: string, fps = 30): Recording => ({
-  version: 1, date: '', aspect: 4 / 3, mirror: true, light: 0.5, camera: 'test', calibration: null, thresholds: DEFAULT_THRESHOLDS,
+  id: '2026-12-25-00-00-00', version: 1, date: '', aspect: 4 / 3, mirror: true, light: 0.5, camera: 'test', calibration: null, thresholds: DEFAULT_THRESHOLDS,
   takes: TAKES.map((s) => ({ id: s.id, cues: s.cues, frames: perform(s.id, s.cues, s.ms, late, s.id === skipIn ? 0 : -1, fps) })),
 });
 

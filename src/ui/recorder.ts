@@ -12,6 +12,8 @@ const INTRO = 3200;
 export class Recorder {
   takes: RecordedTake[] = [];
   done = false;
+  /** Called when a task is finished, to save it right away. */
+  onTake: (() => void) | null = null;
   /** Called at the moment of a request, for a sound. */
   onCue: (() => void) | null = null;
   private index = 0;
@@ -63,6 +65,7 @@ export class Recorder {
     this.running = false;
     this.readyFor = 0;
     if (++this.index >= TAKES.length) this.done = true;
+    else this.onTake?.();
   }
 
   private show(text: string, k: number, hit: boolean) {
@@ -73,17 +76,22 @@ export class Recorder {
   }
 }
 
-/** Saves into the project folder through the local dev server, or as a download without it. */
-export async function saveRecording(rec: Recording): Promise<string> {
+/**
+ * Saves into the project folder through the local dev server. The last save of a recording falls back
+ * to a download when there is no dev server.
+ * @returns where it is, or null when it was not saved
+ */
+export async function saveRecording(rec: Recording, last: boolean): Promise<string | null> {
   const body = JSON.stringify(rec);
   try {
     const r = await fetch('/__recordings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     if (r.ok) return ((await r.json()) as { file: string }).file;
   } catch { /* no dev server */ }
+  if (!last) return null;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
   a.download = 'hand-recording.json';
   a.click();
   URL.revokeObjectURL(a.href);
-  return 'your downloads (hand-recording.json)';
+  return 'your downloads as hand-recording.json. The local server did not answer';
 }

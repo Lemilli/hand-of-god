@@ -51,9 +51,10 @@ function recordings(): Plugin {
         req.on('data', (c: Buffer) => { size += c.length; if (size > MAX_RECORDING) req.destroy(); else parts.push(c); });
         req.on('end', () => {
           try {
-            const rec = JSON.parse(Buffer.concat(parts).toString('utf8')) as { version?: number; takes?: unknown };
-            if (rec.version !== 1 || !Array.isArray(rec.takes)) return answer(400, { error: 'not a recording' });
-            const dir = join(import.meta.dirname, 'recordings'), file = `${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
+            const rec = JSON.parse(Buffer.concat(parts).toString('utf8')) as { id?: unknown; version?: number; takes?: unknown };
+            // The name comes from the page, so only digits and dashes are allowed in it.
+            if (rec.version !== 1 || !Array.isArray(rec.takes) || typeof rec.id !== 'string' || !/^[\d-]{19}$/.test(rec.id)) return answer(400, { error: 'not a recording' });
+            const dir = join(import.meta.dirname, 'recordings'), file = `${rec.id}.json`;
             mkdirSync(dir, { recursive: true });
             writeFileSync(join(dir, file), JSON.stringify(rec));
             answer(200, { file: `recordings/${file}` });
