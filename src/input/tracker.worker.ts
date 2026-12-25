@@ -1,7 +1,7 @@
-import { type Delegate, HandProcessor, type ProcessResult } from './processor.ts';
+import { type Delegate, HandProcessor, type ProcessResult, type Sources } from './processor.ts';
 
 export type ToWorker =
-  | { type: 'init'; base: string; delegate: Delegate; pair: boolean }
+  | { type: 'init'; base: Sources; delegate: Delegate; pair: boolean }
   | { type: 'frame'; image: ImageBitmap; t: number; wantCrop: boolean; brighten: boolean; two: boolean };
 export type FromWorker =
   | { type: 'ready'; twoHands: boolean; note: string }

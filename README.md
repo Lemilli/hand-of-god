@@ -94,7 +94,7 @@ runs the new code over every saved recording and prints the same score. It also 
 
 ## Privacy
 
-The second hand is looked for only while a giant falls, because it doubles the work. Recognition runs on the device with [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker/web_js) (Apache-2.0). The model and the runtime are served by the game itself. Video is never saved or sent. "Record my gestures" and "Record points" save only 21 points per frame, only when you press them, and only on this computer.
+The second hand is looked for only while a giant falls, because it doubles the work. Recognition runs on the device with [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker/web_js) (Apache-2.0). Video is never saved or sent. On your own computer the model and the runtime are served by the game itself. The published page takes the big ready-made parts (three.js, Rapier, MediaPipe and the model) from the [jsDelivr](https://www.jsdelivr.com) CDN, because GitHub Pages is slow from some networks. The libraries are checked by hash, and if the CDN does not answer, the copies next to the game are used. "Record my gestures" and "Record points" save only 21 points per frame, only when you press them, and only on this computer.
 
 ## How recognition is made steady
 

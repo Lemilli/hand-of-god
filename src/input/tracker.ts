@@ -1,4 +1,4 @@
-import type { Delegate, HandProcessor, ProcessResult } from './processor.ts';
+import type { Delegate, HandProcessor, ProcessResult, Sources } from './processor.ts';
 import type { FromWorker, ToWorker } from './tracker.worker.ts';
 
 export interface TrackerStats {
@@ -54,21 +54,25 @@ export class Tracker {
 
   private async start(only?: { thread: 'worker' | 'page'; delegate: Delegate }) {
     const base = new URL(import.meta.env.BASE_URL, location.href).href;
-    const plan = only ? [only] : [
+    const own: Sources = { wasm: `${base}mediapipe`, model: `${base}models/hand_landmarker.task` };
+    // The published page names a faster place for the same files, see fastParts in vite.config.ts.
+    const fast = (window as { fastRecognition?: Sources }).fastRecognition;
+    const ways = only ? [only] : [
       { thread: 'worker', delegate: 'GPU' }, { thread: 'worker', delegate: 'CPU' },
       { thread: 'page', delegate: 'GPU' }, { thread: 'page', delegate: 'CPU' },
     ] as const;
-    for (const { thread, delegate } of plan) {
+    const plan = [...(fast ? ways.map((w) => ({ ...w, from: fast })) : []), ...ways.map((w) => ({ ...w, from: own }))];
+    for (const { thread, delegate, from } of plan) {
       try {
         if (thread === 'worker') {
-          const { worker, twoHands, note } = await startWorker(base, delegate);
+          const { worker, twoHands, note } = await startWorker(from, delegate);
           this.worker = worker;
           this.stats.twoHands = twoHands;
           if (note) this.stats.lastError = `two hands: ${note}`;
         }
         else {
           const { HandProcessor } = await import('./processor.ts');
-          this.local = await HandProcessor.create(base, delegate, 1, true);
+          this.local = await HandProcessor.create(from, delegate, 1, true);
           this.stats.twoHands = this.local.twoHands;
         }
         this.stats.running = `${thread}, ${delegate}`;
@@ -161,7 +165,7 @@ export class Tracker {
   }
 }
 
-function startWorker(base: string, delegate: Delegate): Promise<{ worker: Worker; twoHands: boolean; note: string }> {
+function startWorker(base: Sources, delegate: Delegate): Promise<{ worker: Worker; twoHands: boolean; note: string }> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./tracker.worker.ts', import.meta.url), { type: 'module' });
     const fail = (why: string) => { clearTimeout(timer); worker.terminate(); reject(new Error(why)); };

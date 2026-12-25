@@ -7,6 +7,10 @@ export type Delegate = 'GPU' | 'CPU';
 export interface Crop { x: number; y: number; w: number; h: number }
 
 /** A hand and its picture. */
+/** Where the recogniser and its model are loaded from. */
+export interface Sources { wasm: string; model: string }
+export const sourcesAt = (base: string): Sources => ({ wasm: `${base}mediapipe`, model: `${base}models/hand_landmarker.task` });
+
 export interface HandCut { frame: HandFrame; crop: ImageBitmap | null; cropRect: Crop | null }
 
 export interface ProcessResult {
@@ -64,11 +68,12 @@ export class HandProcessor {
   private constructor(landmarker: HandLandmarker) { this.landmarker = landmarker; }
 
   /** @param pair also prepare a recogniser for two hands, used only when asked for */
-  static async create(base: string, delegate: Delegate, hands = 1, pair = false): Promise<HandProcessor> {
+  static async create(base: string | Sources, delegate: Delegate, hands = 1, pair = false): Promise<HandProcessor> {
+    const from = typeof base === 'string' ? sourcesAt(base) : base;
     // A module worker needs the module build of the WASM loader, a page needs the classic one.
-    const files = await FilesetResolver.forVisionTasks(`${base}mediapipe`, typeof document === 'undefined');
+    const files = await FilesetResolver.forVisionTasks(from.wasm, typeof document === 'undefined');
     const landmarker = await HandLandmarker.createFromOptions(files, {
-      baseOptions: { modelAssetPath: `${base}models/hand_landmarker.task`, delegate },
+      baseOptions: { modelAssetPath: from.model, delegate },
       canvas: delegate === 'GPU' ? makeCanvas(1, 1) : undefined,
       runningMode: 'VIDEO',
       numHands: hands,
@@ -83,7 +88,7 @@ export class HandProcessor {
       try {
         // A module worker runs the same loader file only once, so the second start needs another address.
         p.pair = await HandLandmarker.createFromOptions({ ...files, wasmLoaderPath: `${files.wasmLoaderPath}?pair` }, {
-          baseOptions: { modelAssetPath: `${base}models/hand_landmarker.task`, delegate },
+          baseOptions: { modelAssetPath: from.model, delegate },
           canvas: delegate === 'GPU' ? makeCanvas(1, 1) : undefined,
           runningMode: 'VIDEO',
           numHands: 2,
