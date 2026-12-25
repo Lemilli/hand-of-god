@@ -82,7 +82,11 @@ function fastParts(): Plugin {
         if (fast) window.fastRecognition = ${JSON.stringify(recognition)};
         const add = (o) => document.head.append(Object.assign(document.createElement('script'), o));
         add({ type: 'importmap', textContent: JSON.stringify({ imports, integrity }) });
-        add({ type: 'module', src: ${JSON.stringify(main[1])}, onerror: () => { document.querySelector('#card p').textContent = 'The game did not load. Check the connection and reload the page.'; } });
+        add({ type: 'module', src: ${JSON.stringify(main[1])}, onerror: () => {
+          // The browser may still hold the page from before an update, and its files are gone. Ask for a new one, once.
+          if (!location.search.includes('fresh=')) location.replace('?fresh=' + Date.now());
+          else document.querySelector('#card p').textContent = 'The game did not load. Check the connection and reload the page.';
+        } });
       })();
     </script>`;
         return html.replace(main[0], () => boot).replace(/\s*<link rel="modulepreload"[^>]*>/g, '').replace('</title>', `</title>\n    <link rel="preconnect" href="${CDN}" crossorigin />`);
