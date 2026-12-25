@@ -1,11 +1,18 @@
 import { actorPose } from '../input/actor.ts';
-import { type CueKind, packFrame, type RecordedTake, type Recording, TAKES } from '../input/recording.ts';
+import { type Cue, type CueKind, packFrame, type RecordedTake, type Recording, TAKES } from '../input/recording.ts';
 import type { HandFrame } from '../input/landmarks.ts';
-import { drawDemoHand } from './demoHand.ts';
+import { drawDemoHand, drawFingertips } from './demoHand.ts';
 import { $ } from './dom.ts';
 
 const SAY: Record<CueKind, string> = { pinch: 'Pinch', open: 'Let go', throw: 'Throw', close: 'Close', slap: 'Slap' };
 const COUNTDOWN = 3000;
+
+/** The example next to the task. People copy it exactly, so it must show just what is wanted. */
+function showExample(id: string, cues: Cue[], t: number, left: boolean) {
+  const canvas = $<HTMLCanvasElement>('recDemo'), pose = actorPose(id, cues, t, 0);
+  if (id === 'pinch') drawFingertips(canvas, Math.min(1, (1 - pose.pinch) / 0.3), left);
+  else drawDemoHand(canvas, pose, left);
+}
 
 /**
  * Guided recording at the player's own pace: every task waits for Start, and a drawn hand shows the
@@ -85,13 +92,13 @@ export class Recorder {
       // The example loops without the quiet start.
       this.since += dt;
       const from = cues.length ? cues[0].t - 700 : 0, t = from + (this.since % (ms - from));
-      drawDemoHand($<HTMLCanvasElement>('recDemo'), actorPose(id, cues, t, 0), left);
+      showExample(id, cues, t, left);
       this.light(t);
       return;
     }
 
     if (this.phase === 'count') {
-      drawDemoHand($<HTMLCanvasElement>('recDemo'), actorPose(id, cues, 0, 0), left);
+      showExample(id, cues, 0, left);
       this.light(-1);
       // The countdown waits for the hand.
       if (present) this.since += dt;
@@ -106,7 +113,7 @@ export class Recorder {
     }
 
     const t = now - this.since;
-    drawDemoHand($<HTMLCanvasElement>('recDemo'), actorPose(id, cues, t, 0), left);
+    showExample(id, cues, t, left);
     this.light(t);
     if (this.cueIndex < cues.length && t >= cues[this.cueIndex].t) { this.cueIndex++; this.onCue?.(); }
     if (t < ms) return;

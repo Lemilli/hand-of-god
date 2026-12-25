@@ -14,7 +14,7 @@ const repeat = (n: number, every: number, steps: [CueKind, number][]): Cue[] =>
 
 /** The player starts every task, so there is time to read. The last two have no gestures at all: they catch false alarms. */
 export const TAKES: TakeScript[] = [
-  { id: 'pinch', icon: '🤏', title: 'Pinch, then let go a little', text: 'Bring thumb and finger together, then part them only slightly.', ms: 18500, cues: repeat(4, 4000, [['pinch', 0], ['open', 2000]]) },
+  { id: 'pinch', icon: '🤏', title: 'Pinch, then let go a little', text: 'Part the fingers only a little, 1 to 2 cm, and keep them there until the next pinch.', ms: 18500, cues: repeat(4, 4000, [['pinch', 0], ['open', 2000]]) },
   { id: 'throw', icon: '🌊', title: 'Pinch, then throw', text: 'Pinch, then swing to any side and let go on the way.', ms: 20500, cues: repeat(4, 4500, [['pinch', 0], ['throw', 2200]]) },
   { id: 'close', icon: '✊', title: 'Close your hand, then open it', text: 'Close the whole hand, as if you grab everyone at once.', ms: 18500, cues: repeat(4, 4000, [['close', 0], ['open', 2000]]) },
   { id: 'slap', icon: '🖐️', title: 'Slap', text: 'Push your open palm towards the camera, fast, then pull it back.', ms: 17500, cues: repeat(5, 3000, [['slap', 0]]) },
