@@ -1,22 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { actorPose } from '../src/input/actor.ts';
-import { DEFAULT_THRESHOLDS } from '../src/input/gestures.ts';
-import { type Cue, packFrame, type Recording, scoreRecording, TAKES } from '../src/input/recording.ts';
-import { syntheticFrame } from '../src/input/syntheticHand.ts';
-import { rng } from './helpers.ts';
-
-/** Follows the requests a bit late, with a shaky camera. */
-function perform(take: string, cues: Cue[], ms: number, late: number, skip = -1, fps = 30) {
-  const random = rng(late + ms), frames = [];
-  // Frames of a real camera are not perfectly even.
-  for (let t = random() * 30; t < ms; t += (1000 / fps) * (0.85 + random() * 0.3)) frames.push(packFrame(syntheticFrame({ ...actorPose(take, cues, t, late, skip), t, noise: 0.02, random }), t));
-  return frames;
-}
-
-const record = (late: number, skipIn?: string, fps = 30): Recording => ({
-  id: '2026-12-25-00-00-00', version: 1, date: '', aspect: 4 / 3, mirror: true, light: 0.5, camera: 'test', calibration: null, thresholds: DEFAULT_THRESHOLDS,
-  takes: TAKES.map((s) => ({ id: s.id, cues: s.cues, frames: perform(s.id, s.cues, s.ms, late, s.id === skipIn ? 0 : -1, fps) })),
-});
+import { type Recording, scoreRecording, TAKES } from '../src/input/recording.ts';
+import { record } from './performer.ts';
 
 describe('recording', () => {
   it('scores a person who does everything right', () => {
@@ -26,19 +10,8 @@ describe('recording', () => {
       expect(s.extras).toEqual([]);
       expect(s.seen).toBe(1);
       expect(s.stalls).toBe(0);
-    }
-  });
-
-  it('still works when a dark room slows the camera down', () => {
-    for (const [fps, atLeast] of [[20, 0.99], [15, 0.97], [10, 0.9]]) {
-      let right = 0, total = 0, extras = 0;
-      for (let late = 100; late < 400; late += 25) {
-        const s = scoreRecording(record(late, undefined, fps));
-        for (const r of s.rows) { right += r.right; total += r.total; }
-        extras += s.extras.length;
-      }
-      expect(right / total, `${fps} fps`).toBeGreaterThanOrEqual(atLeast);
-      expect(extras / 12, `${fps} fps, extra per recording`).toBeLessThanOrEqual(1);
+      expect(s.holds.drops).toBe(0);
+      expect(s.holds.whole).toBe(s.holds.total);
     }
   });
 

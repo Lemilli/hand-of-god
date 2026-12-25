@@ -1,5 +1,5 @@
 import { clamp, type HandFrame, lerp } from './landmarks.ts';
-import { type HandMetrics, measureHand } from './metrics.ts';
+import { atEdge, type HandMetrics, measureHand } from './metrics.ts';
 import { OneEuro } from './oneEuro.ts';
 
 export type Gesture = 'none' | 'open' | 'relaxed' | 'pinch' | 'fist';
@@ -63,6 +63,10 @@ export const TIMING = {
   gripFollowMax: 0.05,
   /** Touching fingertips sometimes read as a gap of zero. Real ones are about 1 cm apart, centre to centre. */
   touching: 0.08,
+  /** A small opening must last this long, because a held pinch wobbles. A clear one counts at once. */
+  smallReleaseMs: 170,
+  /** The 3D depth of the fingertips swings by this much while the hand travels, so only more than that counts. */
+  deepSlack: 0.35,
   /** Losing the hand faster than this (screens/s) counts as a throw, not a drop. */
   fastLoss: 1.1,
 };
@@ -155,6 +159,8 @@ export class HandEngine {
   /** Gap averaged over a few frames, for that comparison. */
   private calmGap = 1;
   private tightest = 0;
+  /** When the fingertips began to part. */
+  private partedAt = 0;
   private slapReadyAt = 0;
   private fistEndedAt = -1e9;
   private pendingSince: Partial<Record<'pinch' | 'fist' | 'release' | 'unfist', number>> = {};
@@ -235,8 +241,10 @@ export class HandEngine {
     const throwV = () => velocity(this.history, t, TIMING.throwWindowMs + this.gap);
 
     if (this.state === 'fist') {
-      this.tightest = Math.max(this.tightest, m.fist);
-      const opened = this.tightest - m.fist;
+      // One finger is often misread for a few frames. A hand that opens opens at least two.
+      const closed = [...m.curls].sort((a, b) => a - b)[1];
+      this.tightest = Math.max(this.tightest, closed);
+      const opened = this.tightest - closed;
       this.meters.letGo = opened / th.fistRelease;
       if (held('unfist', opened > th.fistRelease, false)) {
         this.fistEndedAt = t;
@@ -258,17 +266,23 @@ export class HandEngine {
       this.meters.letGo = rise / th.release;
       // On the way to a fist the fingertips slide apart too. That is closing, not letting go.
       const closing = m.bend - this.bendBefore(t, 170) > 0.05;
-      if (held('release', rise > th.release && !closing, rise > th.release * 2.5)) {
+      const clear = held('release', rise > th.release * 2 && !closing, rise > th.release * 4);
+      if (rise <= th.release || closing) this.partedAt = 0;
+      else this.partedAt ||= t;
+      const waited = this.partedAt ? t - this.partedAt : 0;
+      if (clear || waited >= TIMING.smallReleaseMs) {
         this.state = 'relaxed';
         this.wide = this.calmGap = m.pinchGap;
         this.pendingSince = {};
-        this.emit('pinchEnd', throwV());
+        // The throw happened when the fingers began to part, so look that much further back.
+        this.emit('pinchEnd', velocity(this.history, t, TIMING.throwWindowMs + this.gap + waited));
       }
       return;
     }
 
     // Fingers often shake at the end of a slap, that is not a grab.
-    const quiet = t < this.slapReadyAt - SLAP.rearmMs + SLAP.quietMs;
+    // At the border of the picture a leaving hand looks like anything.
+    const quiet = t < this.slapReadyAt - SLAP.rearmMs + SLAP.quietMs || atEdge(m.palm);
     if (fistNow && !quiet) { this.startFist(t); return; }
     this.calmGap += (m.pinchGap - this.calmGap) * 0.4;
     const closing = m.pinchGap < this.wide - 0.09 || this.calmGap < this.shut + 0.04;
@@ -280,6 +294,7 @@ export class HandEngine {
       const { flat, deep } = m.gaps[finger];
       this.grip = { finger, flat, deep, flat0: flat, deep0: deep };
       this.shut = 0.5 * (flat + deep);
+      this.partedAt = 0;
       this.pendingSince = {};
       this.emit('pinchStart');
       return;
@@ -302,7 +317,7 @@ export class HandEngine {
       if (v < g[key]) { g[key] += Math.max(-0.05, (v - g[key]) * 0.5); g[floor] = Math.min(g[floor], g[key]); }
       else g[key] = Math.min(g[floor] + TIMING.gripFollowMax, g[key] + (v - g[key]) * (1 - Math.exp(-dt / TIMING.gripFollowMs)));
     }
-    const rise = Math.max(now.flat - Math.max(g.flat, TIMING.touching), now.deep - Math.max(g.deep, TIMING.touching));
+    const rise = Math.max(now.flat - Math.max(g.flat, TIMING.touching), now.deep - Math.max(g.deep, TIMING.touching) - TIMING.deepSlack);
     // The grip itself follows the lowest values, this is the average one.
     if (rise < this.thresholds.release) this.shut += (0.5 * (now.flat + now.deep) - this.shut) * 0.25;
     return rise;

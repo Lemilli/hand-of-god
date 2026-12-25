@@ -59,3 +59,6 @@ export function measureHand(f: HandFrame): HandMetrics {
     },
   };
 }
+
+/** The palm is leaving the picture: what the model reports there is mostly a guess. */
+export const atEdge = (palm: { x: number; y: number }) => palm.x < 0.04 || palm.x > 0.96 || palm.y < 0.04 || palm.y > 0.9;

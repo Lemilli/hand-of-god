@@ -48,14 +48,15 @@ describe('pinch', () => {
     }
   });
 
-  it('ends when the fingertips part by about a centimetre and a half', () => {
+  // A real held pinch wobbles for up to 0.15 s, so a tiny opening needs a moment and a clear one does not.
+  it.each([[0.75, 270, 'about 1.5 cm'], [0.5, 100, 'clearly']])('ends when the fingertips part (to %d, within %i ms, %s)', (open, within) => {
     for (const others of [0, 0.5, 1]) {
       for (const base of [{}, { left: true }, { roll: 0.6 }]) {
         const p = new Player({ ...base, others }).hold({}, 200).hold({ pinch: 1 }, 400);
         const t0 = p.t;
-        p.hold({ pinch: 0.75 }, 300);
+        p.hold({ pinch: open }, 300);
         expect(p.names()).toEqual(['found', 'pinchStart', 'pinchEnd']);
-        expect(p.last('pinchEnd')!.t - t0).toBeLessThanOrEqual(100);
+        expect(p.last('pinchEnd')!.t - t0).toBeLessThanOrEqual(within);
       }
     }
   });
@@ -105,6 +106,12 @@ describe('pinch', () => {
         }
       }
     }
+  });
+
+  it('keeps the grip through a short wobble of the fingertips', () => {
+    const p = new Player({ noise: 0.02 }).hold({}, 200).hold({ pinch: 1 }, 300);
+    for (let i = 0; i < 6; i++) p.hold({ pinch: 0.76 }, 100).hold({ pinch: 1 }, 300);
+    expect(p.names()).toEqual(['found', 'pinchStart']);
   });
 
   it('is not confused by folded other fingers', () => {
@@ -170,6 +177,18 @@ describe('whole hand', () => {
   it('lets go when it opens only partly', () => {
     const p = new Player().hold({}, 300).hold({ fist: 1 }, 400).hold({ fist: 0.55 }, 200);
     expect(p.count('fistEnd')).toBe(1);
+  });
+
+  it('stays closed when one finger is misread for a few frames', () => {
+    const p = new Player().hold({}, 300).hold({ fist: 1 }, 300);
+    for (let i = 0; i < 4; i++) {
+      // The index finger jumps to where it is on an open hand.
+      const f = syntheticFrame({ fist: 1, pinch: 0, t: (p.t += 33) }), open = syntheticFrame({ fist: 0, pinch: 0, t: p.t });
+      for (const j of [6, 7, 8]) f.world[j] = open.world[j];
+      p.engine.ingest(f, p.t);
+    }
+    expect(p.engine.drain().map((e) => e.type)).toEqual([]);
+    expect(p.engine.sample(p.t).gesture).toBe('fist');
   });
 
   it('stays closed when the measurement shakes', () => {
@@ -255,6 +274,13 @@ describe('slap', () => {
   it('does not fire while the hand is only appearing', () => {
     const p = new Player(far).hold(null, 200).move({ size: 0.16 }, { size: 0.2 }, 100).hold({ size: 0.2 }, 300);
     expect(p.count('slap')).toBe(0);
+  });
+});
+
+describe('leaving the picture', () => {
+  it('starts no new grab at the border', () => {
+    const p = new Player().hold({ y: 0.6 }, 300).move({ y: 0.6 }, { y: 0.94 }, 200).hold({ y: 0.94, pinch: 1 }, 300).hold({ y: 0.95, fist: 1 }, 300);
+    expect(p.count('pinchStart') + p.count('fistStart')).toBe(0);
   });
 });
 

@@ -58,7 +58,7 @@ It saves only 21 points per camera frame into `recordings/`, with no picture. Th
 npm run replay
 ```
 
-runs the new code over every saved recording and prints the same score.
+runs the new code over every saved recording and prints the same score. It also works out what the hand really did, so practice gestures and late reactions do not count as mistakes. `node scripts/inspect.ts carry 3000 6000` shows one task frame by frame. If there are recordings, `npm test` checks them too: at least 95% understood and at most one false event per minute.
 
 ## Privacy
 
@@ -68,7 +68,8 @@ Recognition runs on the device with [MediaPipe Hand Landmarker](https://ai.googl
 
 - Cursor from the palm, not the fingertips, so opening the fingers does not spoil the throw.
 - One Euro filter and a small prediction to hide the delay.
-- Letting go is relative: a pinch ends when the fingertips part by about 1 cm from where they were while holding. The next pinch needs a real closing, so it does not flicker.
+- Letting go is relative: a pinch ends when the fingertips part from where they were while holding. A clear opening counts at once, a tiny one (about 1.5 cm) after 0.17 s, because a real held pinch wobbles. The next pinch needs a real closing, so it does not flicker.
+- The gap between the fingertips is taken from the picture. The model's 3D depth swings too much while the hand moves.
 - A pinch and a closed hand differ by the index finger, so folded other fingers do not confuse them.
 - A slap is the open hand quickly growing in the picture. It lands where the push began. Fingers that draw in at the same time mean a grab, not a slap.
 - Everything is tested down to 10 camera frames per second, because webcams slow down in the dark.
