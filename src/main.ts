@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Game } from './game/game.ts';
-import { DAWN, waveAt } from './game/waves.ts';
+import { DAWN, SPECIALS, waveAt } from './game/waves.ts';
 import { Camera, CAMERA_ERROR_TEXT, CameraFailure } from './input/camera.ts';
 import { HandEngine, type HandState } from './input/gestures.ts';
 import { cameraHint } from './input/hints.ts';
@@ -17,6 +17,8 @@ import { Recorder, saveRecording } from './ui/recorder.ts';
 import { clean, offer, owed, type PowerInfo, type Powers } from './game/powers.ts';
 import { type Result, showChoice, showMine } from './ui/choose.ts';
 import { showFight } from './ui/fight.ts';
+import { drawMeet, endMeet, showMeet } from './ui/meet.ts';
+import { Photo } from './ui/photo.ts';
 import { HandPicker } from './ui/picker.ts';
 import { loadTuning, Playground } from './ui/playground.ts';
 import { type InputMode, Tutorial } from './ui/tutorial.ts';
@@ -38,6 +40,7 @@ const engine2 = new HandEngine();
 let pump: PushSensor | null = null;
 const pointer = new PointerInput(stage);
 const debug = new Debug();
+const photo = new Photo();
 const touchDevice = matchMedia('(pointer: coarse)').matches;
 
 let input: InputMode = touchDevice ? 'touch' : 'mouse';
@@ -159,7 +162,7 @@ function menu() {
       { label: '🖐️ Play with my hand', main: true, run: () => void startCamera() },
       { label: touchDevice ? '👆 Play with touch' : '🖱️ Play with mouse', run: startPointer },
       { label: '🧪 Playground with my hand', run: () => { goal = 'play'; void startCamera(); } },
-      ...(night > 1 ? [{ label: 'Start over from night 1', run: () => { setNight(1); setPowers({}); menu(); } }] : []),
+      ...(night > 1 ? [{ label: 'Start over from night 1', run: () => { setNight(1); setPowers({}); for (const k of SPECIALS) game.known[k] = 0; try { localStorage.removeItem(KNOWN_KEY); } catch { /* private mode */ } menu(); } }] : []),
     ],
     ...(night > 1 ? { text: `Welcome back. Next up: night ${night}. Every night is harder than the last.` } : {}),
     small: 'The camera is optional. Video stays on this device: it is not saved and not sent anywhere.',
@@ -251,6 +254,10 @@ let night = 1;
 try { night = Math.max(1, Math.min(99, Number(localStorage.getItem(NIGHT_KEY)) || 1)); } catch { /* private mode */ }
 function setNight(n: number) { night = n; try { localStorage.setItem(NIGHT_KEY, String(n)); } catch { /* private mode */ } }
 
+/** Which special enemies the player has already learned to beat. */
+const KNOWN_KEY = 'hand-of-god.known';
+try { const raw = JSON.parse(localStorage.getItem(KNOWN_KEY) ?? '{}') as Record<string, unknown>; for (const k of SPECIALS) if (typeof raw[k] === 'number') game.known[k] = raw[k] as number; } catch { /* private mode or broken */ }
+
 const POWERS_KEY = 'hand-of-god.powers';
 let powers: Powers = {};
 try { powers = clean(JSON.parse(localStorage.getItem(POWERS_KEY) ?? '{}')); } catch { /* private mode or broken */ }
@@ -259,9 +266,10 @@ function setPowers(p: Powers) { powers = p; try { localStorage.setItem(POWERS_KE
 /** The camera hand on cards and buttons. */
 let picker: HandPicker | null = null;
 let choices: HTMLElement[] = [];
-function pickWith(things: HTMLElement[]) {
+/** @param again pressing this one does not end the choice */
+function pickWith(things: HTMLElement[], again?: HTMLElement) {
   picker?.stop();
-  picker = input === 'camera' ? new HandPicker(things) : null;
+  picker = input === 'camera' ? new HandPicker(things, again) : null;
   if (picker) picker.onHover = () => game.sound.tick();
 }
 function closeChoice() { $('choose').hidden = true; choices = []; picker?.stop(); picker = null; }
@@ -279,7 +287,8 @@ function choosePower(result: Result | null) {
     game.sound.power();
     setTimeout(() => { if (scene === 'choose') startNight(); }, 950);
   });
-  pickWith(choices);
+  const print = result && photo.show($('choose'));
+  pickWith(print ? [...choices, print] : choices, print || undefined);
 }
 
 function startNight() {
@@ -289,6 +298,7 @@ function startNight() {
   game.setPowers(powers);
   showMine(powers);
   scene = 'night'; paused = false; lesson = null; play = null; goal = 'night';
+  photo.reset();
   game.startNight(undefined, night);
   const stars = game.meteorPlan, giants = stars.filter((m) => m.kind === 'giant').length, small = stars.length - giants;
   banner(`Night ${night}`, `${small} meteor${small === 1 ? '' : 's'}${giants ? (giants === 1 ? ' and a giant one' : ` and ${giants} giant ones`) : ''}`);
@@ -322,6 +332,10 @@ game.onNews = (n) => {
     // With a camera the big sign about both hands says it all, and it stays.
     else if (!game.meteors.needTwo) banner('GIANT METEOR!', 'Press on the red circle and hold');
   }
+  if (n.type === 'moment' && scene === 'night') photo.want(n.value, n.title, n.delay);
+  if (n.type === 'meet') showMeet(n.kind, input);
+  if (n.type === 'met') endMeet(n.done);
+  if (n.type === 'beat') { try { localStorage.setItem(KNOWN_KEY, JSON.stringify(game.known)); } catch { /* private mode */ } }
   if (n.type === 'over') {
     scene = 'over';
     const played = game.nightNumber;
@@ -340,7 +354,8 @@ game.onNews = (n) => {
         ],
         ...(input === 'camera' ? { small: 'Grab a button with your hand, or hold your palm over it.' } : {}),
       });
-      pickWith([...$('card').querySelectorAll('button')]);
+      const print = photo.show($('card'));
+      pickWith([...$('card').querySelectorAll('button')], print || undefined);
     }, 2300);
   }
 };
@@ -458,8 +473,10 @@ function updateHint(now: number, s: HandState) {
 
 // ------------------------------------------------------------------ loop
 
+/** More pixels than this cost time and are not seen: the picture is soft at the edges anyway. */
+const MOST_PIXELS = 3e6;
 function resize() {
-  gl.setPixelRatio(pixelRatio);
+  gl.setPixelRatio(Math.min(pixelRatio, Math.max(1, Math.sqrt(MOST_PIXELS / (innerWidth * innerHeight)))));
   gl.setSize(innerWidth, innerHeight, false);
   game.resize(innerWidth, innerHeight);
 }
@@ -490,12 +507,13 @@ function adaptQuality(dtMs: number) {
   if (!adaptive || paused || dtMs > 200) return;
   if (trial) {
     if (++trial.frames < 90) return;
-    if (debug.fps < trial.fps * 1.12) { adaptive = false; pixelRatio = trial.ratio; resize(); }
+    if (debug.fps < trial.fps * 1.12) { adaptive = false; pixelRatio = trial.ratio; game.look.on = true; resize(); }
     trial = null; slowFrames = 0;
     return;
   }
   slowFrames = dtMs > 24 ? slowFrames + 1 : Math.max(0, slowFrames - 0.5);
-  if (slowFrames > 60 && pixelRatio > 1) { trial = { ratio: pixelRatio, fps: debug.fps, frames: 0 }; pixelRatio = Math.max(1, pixelRatio * 0.75); resize(); }
+  if (slowFrames > 60 && game.look.on) { trial = { ratio: pixelRatio, fps: debug.fps, frames: 0 }; game.look.on = false; }
+  else if (slowFrames > 60 && pixelRatio > 1) { trial = { ratio: pixelRatio, fps: debug.fps, frames: 0 }; pixelRatio = Math.max(1, pixelRatio * 0.75); resize(); }
 }
 
 let wasPressed = false, letGoAt = 0, giantAt = -1e9;
@@ -563,6 +581,7 @@ function step(dt: number, now: number) {
   }
   gl.toneMappingExposure = 1.05 + Math.min(1.4, game.meteors.flash);
   game.render(gl);
+  photo.after(dt, stage);
 
   const playing = scene === 'night' || scene === 'over';
   $('hud').hidden = !(playing || scene === 'lesson' || scene === 'play');
@@ -601,6 +620,7 @@ function step(dt: number, now: number) {
   updateHint(now, s);
   updateCalm(s);
   showFight(paused ? null : game.meteors, input === 'camera');
+  if (game.meeting) drawMeet(now); else if (scene !== 'night') endMeet(false);
   debug.show(now, () => report(s));
 }
 
@@ -613,7 +633,9 @@ if (import.meta.env.DEV) {
   const { AIM } = await import('./game/game.ts');
   const { pickCheck } = await import('./dev/pickCheck.ts');
   const { Still } = await import('./dev/still.ts');
-  Object.assign(window, { bot: new MouseBot(game, stage), simulateNight, randomPowers, PLAYERS, AIM, pickCheck: () => pickCheck(game), still: new Still(game, gl) });
+  const { Shots } = await import('./dev/shots.ts');
+  const still = new Still(game, gl);
+  Object.assign(window, { bot: new MouseBot(game, stage), simulateNight, randomPowers, PLAYERS, AIM, pickCheck: () => pickCheck(game), still, shots: new Shots(game, still) });
   // ?fake replaces the webcam with a drawn hand, see src/dev/fakeCamera.ts
   if (new URLSearchParams(location.search).has('fake')) {
     const { FakeCamera } = await import('./dev/fakeCamera.ts');

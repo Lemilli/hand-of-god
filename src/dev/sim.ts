@@ -12,6 +12,8 @@ export interface Player {
   miss: number;
   /** Typical aiming error on the ground, in world units. A villager is 1 tall. */
   aim: number;
+  /** Uses one gesture for everything, to see whether that still wins. */
+  only?: 'pinch' | 'fist' | 'slap';
 }
 
 /** From clumsy to skilled. The aiming error is a guess, not measured on people. */
@@ -21,6 +23,9 @@ export const PLAYERS: Record<string, Player | null> = {
   slow: { pause: 1.4, miss: 0.12, aim: 0.9 },
   average: { pause: 1, miss: 0.08, aim: 0.7 },
   good: { pause: 0.7, miss: 0.05, aim: 0.5 },
+  onlySlap: { pause: 0.7, miss: 0.05, aim: 0.5, only: 'slap' },
+  onlyFist: { pause: 0.7, miss: 0.05, aim: 0.5, only: 'fist' },
+  onlyPinch: { pause: 0.7, miss: 0.05, aim: 0.5, only: 'pinch' },
 };
 
 const gauss = () => (Math.random() + Math.random() + Math.random() + Math.random() - 2) * 1.73;
@@ -87,7 +92,7 @@ export function simulateNight(game: Game, seed: number, p: Player | null, night 
         plan = null;
       }
     } else if (p && (wait -= dt) <= 0) {
-      const foes = game.creatures.filter((c) => c.enemy && c.onFeet && Math.hypot(c.pos.x, c.pos.z) < 10.4);
+      const foes = game.creatures.filter((c) => c.enemy && c.onFeet && c.kind !== 'bare' && Math.hypot(c.pos.x, c.pos.z) < 10.4);
       const crowd = (c: (typeof foes)[0]) => foes.filter((o) => o.pos.distanceTo(c.pos) < game.grabReach * 0.83).length;
       const hurt = game.world.houses.find((h) => h.hp > 0 && h.hp < 65), builders = game.creatures.filter((c) => c.builder).length;
       const idle = game.creatures.find((c) => !c.enemy && c.state === 'walk' && !c.builder);
@@ -95,7 +100,11 @@ export function simulateNight(game: Game, seed: number, p: Player | null, night 
       if (hurt && idle && builders < 2 && foes.length < 6) plan = { from: { x: s.x, y: s.y }, to: point(idle.pos.x + err(), 0.5, idle.pos.z + err()), t: 0, type: 'pinch', job: { x: hurt.x + err(), z: hurt.z + err() } };
       else {
         const c = foes.sort((a, b) => crowd(b) - crowd(a) || Math.hypot(a.pos.x, a.pos.z) - Math.hypot(b.pos.x, b.pos.z))[0];
-        if (c) plan = { from: { x: s.x, y: s.y }, to: point(c.pos.x + err(), c.height * 0.5, c.pos.z + err()), t: 0, type: crowd(c) > 1 ? (Math.random() < 0.6 ? 'fist' : 'slap') : 'pinch' };
+        // They know the special ones, but sometimes use the wrong gesture.
+        const right = c && ({ bomb: 'pinch', crystal: 'slap', jelly: 'fist', mini: 'fist' } as Record<string, 'pinch' | 'slap' | 'fist'>)[c.kind];
+        if (c && p.only) plan = { from: { x: s.x, y: s.y }, to: point(c.pos.x + err(), c.height * 0.5, c.pos.z + err()), t: 0, type: p.only };
+        else if (c && right && Math.random() > p.miss * 1.5) plan = { from: { x: s.x, y: s.y }, to: point(c.pos.x + err(), c.height * 0.5, c.pos.z + err()), t: 0, type: right };
+        else if (c) plan = { from: { x: s.x, y: s.y }, to: point(c.pos.x + err(), c.height * 0.5, c.pos.z + err()), t: 0, type: crowd(c) > 1 ? (Math.random() < 0.6 ? 'fist' : 'slap') : 'pinch' };
       }
     }
     // In the giant fight a person winds up and pushes about once per second and a bit, with one hand here.

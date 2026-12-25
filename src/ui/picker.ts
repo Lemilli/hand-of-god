@@ -23,7 +23,9 @@ export class HandPicker {
   private painted = '';
   private done = false;
 
-  constructor(things: HTMLElement[]) { this.things = things; }
+  private again: HTMLElement | undefined;
+
+  constructor(things: HTMLElement[], again?: HTMLElement) { this.things = things; this.again = again; }
 
   update(dt: number, s: HandState, events: GestureEvent[]) {
     this.age += dt;
@@ -45,7 +47,10 @@ export class HandPicker {
     const ready = this.age > CALM;
     this.fill = at && ready && this.moved && s.gesture !== 'none' ? this.fill + dt / HOLD : 0;
     cursor.style.setProperty('--fill', `${Math.min(1, this.fill) * 100}%`);
-    if (at && ready && (this.fill >= 1 || events.some((e) => e.type === 'pinchStart' || e.type === 'fistStart'))) { this.stop(); at.click(); }
+    if (at && ready && (this.fill >= 1 || events.some((e) => e.type === 'pinchStart' || e.type === 'fistStart'))) {
+      if (at === this.again) { this.fill = 0; this.moved = false; this.start = { x: s.x, y: s.y }; } else this.stop();
+      at.click();
+    }
   }
 
   /** Hides the cursor for good. */

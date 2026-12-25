@@ -33,7 +33,7 @@ Built on 25 December 2026: ten powers, one of three after every night won (`src/
 - A net on the shore, a bell that calls villagers home.
 - Tear the giant apart, as a rare one.
 
-Simulated players with random powers, five nights each: the average one still wins about night 9, then loses often around night 12. After that the powers catch up with the enemies, so nights 16 to 20 are not harder than night 12. New kinds of enemies would fix this better than bigger numbers.
+Simulated players with random powers, five nights each: the average one still wins about night 9, then loses often around night 12. After that the powers catch up with the enemies, so nights 16 to 20 are not harder than night 12. New kinds of enemies would fix this better than bigger numbers. Three came on 26 December 2026: bomb, crystal and jelly, each beaten by one gesture. A simulated player who only slaps now loses houses from night 2 and often the whole game around night 5.
 
 ### Strike gesture: what was measured
 

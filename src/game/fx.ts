@@ -19,6 +19,8 @@ export class Fx {
   private solid: Pool;
   /** Sparks and fire: bright, added to what is behind them. */
   private glow: Pool;
+  /** Long bright splinters. */
+  private gems: Pool;
   private rings: Ring[] = [];
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
@@ -30,6 +32,7 @@ export class Fx {
   constructor(scene: THREE.Scene) {
     this.solid = this.pool(scene, new THREE.MeshStandardMaterial({ roughness: 0.8, emissive: 0xffffff, emissiveIntensity: 0.06 }), MAX, new THREE.IcosahedronGeometry(1, 1));
     this.glow = this.pool(scene, new THREE.MeshBasicMaterial({ map: softDisc(), transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, toneMapped: false }), MAX_GLOW, new THREE.PlaneGeometry(4.4, 4.4), true);
+    this.gems = this.pool(scene, new THREE.MeshBasicMaterial({ toneMapped: false }), 120, new THREE.OctahedronGeometry(1).scale(0.42, 1.5, 0.42));
     for (let i = 0; i < 14; i++) {
       const mesh = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }));
       mesh.visible = false;
@@ -51,8 +54,8 @@ export class Fx {
     return { mesh, bits, next: 0, flat };
   }
 
-  burst(x: number, y: number, z: number, n: number, color: THREE.ColorRepresentation | THREE.ColorRepresentation[], o: { speed?: number; up?: number; size?: number; life?: number; g?: number; drag?: number; glow?: boolean } = {}) {
-    const pool = o.glow ? this.glow : this.solid;
+  burst(x: number, y: number, z: number, n: number, color: THREE.ColorRepresentation | THREE.ColorRepresentation[], o: { speed?: number; up?: number; size?: number; life?: number; g?: number; drag?: number; glow?: boolean; gem?: boolean } = {}) {
+    const pool = o.gem ? this.gems : o.glow ? this.glow : this.solid;
     const { speed = 4, up = 4, size = 0.13, life = 0.7, g = 14, drag = 0 } = o;
     for (let i = 0; i < n; i++) {
       const k = pool.next; pool.next = (pool.next + 1) % pool.bits.length;
@@ -62,6 +65,7 @@ export class Fx {
       this.col.set(Array.isArray(color) ? color[i % color.length] : color);
       // Glowing bits add up, so each one is dimmer. A single flare keeps its strength.
       if (o.glow && n > 1) this.col.multiplyScalar(0.55);
+      if (o.gem) this.col.multiplyScalar(1.5);
       pool.mesh.setColorAt(k, this.col);
     }
     pool.mesh.instanceColor!.needsUpdate = true;
@@ -104,7 +108,7 @@ export class Fx {
     this.stop = Math.max(0, this.stop - real);
     this.slow = this.stop > 0 ? 0.04 : 1;
     this.shake = Math.max(0, this.shake - real * 2.4);
-    for (const pool of [this.solid, this.glow]) this.move(pool, dt);
+    for (const pool of [this.solid, this.glow, this.gems]) this.move(pool, dt);
     for (const r of this.rings) {
       r.life = Math.max(0, r.life - dt);
       r.mesh.visible = r.life > 0;

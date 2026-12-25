@@ -1,7 +1,8 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { bombMat, bombSkin, gemMat, gems, jellyMat, jellySkin } from './specialArt.ts';
 import { iceBlock } from './powerArt.ts';
-import { ball, cone, merge, painted, piece, pill, tube } from './shapes.ts';
+import { ball, cone, merge, painted, piece, pill, shining, tube } from './shapes.ts';
 import type { EnemyKind } from './waves.ts';
 
 export type Kind = 'villager' | EnemyKind;
@@ -14,12 +15,17 @@ export const STATS: Record<Kind, Stats> = {
   grunt: { speed: 1.15, scale: 1, hp: 1, weight: 1, hit: 3.2 },
   runner: { speed: 2.1, scale: 0.78, hp: 1, weight: 0.85, hit: 2.6 },
   brute: { speed: 0.72, scale: 1.65, hp: 2, weight: 1.7, hit: 9 },
+  bomb: { speed: 1.05, scale: 1.25, hp: 1, weight: 1, hit: 42 },
+  crystal: { speed: 0.8, scale: 1.35, hp: 1, weight: 2.4, hit: 7 },
+  jelly: { speed: 0.8, scale: 1.75, hp: 1, weight: 1, hit: 5 },
+  mini: { speed: 1.35, scale: 0.85, hp: 1, weight: 0.7, hit: 2.8 },
+  bare: { speed: 2.4, scale: 0.8, hp: 1, weight: 0.8, hit: 0 },
 };
 
 /** Height of the model before scaling. The held creature hangs by the top of its head. */
 export const TALL = 1.12;
 
-interface Parts { body: THREE.BufferGeometry; eyes: THREE.BufferGeometry; mouth: THREE.BufferGeometry; arm: THREE.BufferGeometry; leg: THREE.BufferGeometry }
+interface Parts { /** Glass, gems: a second skin with its own material. */ skin?: { shape: THREE.BufferGeometry; mat: THREE.Material }; body: THREE.BufferGeometry; eyes: THREE.BufferGeometry; mouth: THREE.BufferGeometry; arm: THREE.BufferGeometry; leg: THREE.BufferGeometry }
 
 function eyes(y: number, z: number, gap: number, r: number, white: number) {
   return merge([-1, 1].flatMap((s) => [
@@ -46,8 +52,8 @@ function villager(shirt: number, skin: number): Parts {
   };
 }
 
-function imp(skin: number, belly: number, extra: 'horns' | 'ears' | 'tusks'): Parts {
-  const more = extra === 'horns' ? [-1, 1].map((s) => piece(cone(0.075, 0.26, 8), 0xfff0d0, { at: [s * 0.17, 1.02, 0], rot: [0, 0, -s * 0.45] }))
+function imp(skin: number, belly: number, extra: 'horns' | 'ears' | 'tusks' | 'none'): Parts {
+  const more = extra === 'none' ? [] : extra === 'horns' ? [-1, 1].map((s) => piece(cone(0.075, 0.26, 8), 0xfff0d0, { at: [s * 0.17, 1.02, 0], rot: [0, 0, -s * 0.45] }))
     : extra === 'ears' ? [-1, 1].map((s) => piece(cone(0.09, 0.42, 6), skin, { at: [s * 0.36, 0.86, -0.02], rot: [0.2, 0, -s * 1.2] }))
       : [-1, 1].flatMap((s) => [piece(cone(0.09, 0.2, 8), 0xfff0d0, { at: [s * 0.24, 1, 0], rot: [0, 0, -s * 0.8] }), piece(cone(0.045, 0.16, 6), 0xfff0d0, { at: [s * 0.13, 0.64, 0.28], rot: [-0.2, 0, 0] })]);
   return {
@@ -68,6 +74,20 @@ function imp(skin: number, belly: number, extra: 'horns' | 'ears' | 'tusks'): Pa
   };
 }
 
+/** A round bomb on little legs. The golden cap and the fuse say: take me here. */
+function bomb(): Parts {
+  const p = imp(0x2b2f4a, 0x454b70, 'none');
+  p.body = merge([
+    piece(ball(0.44, 22), 0x262a44, { at: [0, 0.6, 0] }),
+    piece(ball(0.12, 10), 0x8c96c8, { at: [-0.17, 0.82, 0.27], scale: [1.2, 0.7, 0.5] }),
+    piece(tube(0.15, 0.17, 0.12, 14), 0xffc23d, { at: [0, 1.05, 0] }),
+    ...[0, 1, 2, 3, 4].map((i) => piece(tube(0.03, 0.03, 0.09, 6), 0xf1e2c0, { at: [Math.sin(i * 0.5) * 0.09, 1.14 + i * 0.065, 0], rot: [0, 0, -Math.cos(i * 0.5) * 0.6] })),
+  ]);
+  p.eyes = merge([eyes(0.66, 0.37, 0.14, 0.095, 0xffffff), ...[-1, 1].map((s) => piece(pill(0.022, 0.13), 0xff5a3c, { at: [s * 0.14, 0.79, 0.43], rot: [0, 0, Math.PI / 2 + s * 0.42] }))]);
+  p.mouth = piece(ball(0.09, 10), 0xff7a4a, { scale: [1.3, 0.35, 0.4] }).translate(0, 0.5, 0.41);
+  return p;
+}
+
 const SHIRTS = [0x3d8fd1, 0xe0564f, 0xf2a03d, 0x4fae7b, 0x9a6bd0, 0xe77fa8];
 const SKINS = [0xf6c7a0, 0xc98d63, 0x8d5a3b, 0xe8b088];
 const cache = new Map<string, Parts>();
@@ -78,7 +98,12 @@ function partsFor(kind: Kind, look: number): Parts {
   if (!p) {
     p = kind === 'villager' ? villager(SHIRTS[look % 6], SKINS[look % 4])
       : kind === 'grunt' ? imp(0x9a4fd0, 0xd9a4f2, 'horns')
-        : kind === 'runner' ? imp(0xe0457f, 0xffb0c8, 'ears') : imp(0x4a4aa8, 0x9aa0ea, 'tusks');
+        : kind === 'runner' ? imp(0xe0457f, 0xffb0c8, 'ears')
+          : kind === 'brute' ? imp(0x4a4aa8, 0x9aa0ea, 'tusks')
+            : kind === 'bomb' ? { ...bomb(), skin: { shape: bombSkin(), mat: bombMat } }
+              : kind === 'crystal' ? { ...imp(0x3d2a78, 0x7a5fd0, 'none'), skin: { shape: gems(), mat: gemMat } }
+                : kind === 'bare' ? imp(0xffb8a6, 0xffdccd, 'none')
+                  : { ...imp(0x1f9e86, 0xaef5dd, 'none'), skin: { shape: jellySkin(), mat: jellyMat }, body: merge([piece(ball(0.17), 0x0f7f73, { at: [0, 0.42, 0] }), piece(ball(0.07, 8), 0xc8fff0, { at: [0.2, 0.3, 0.02] }), piece(ball(0.05, 8), 0xc8fff0, { at: [-0.22, 0.52, -0.05] })]), eyes: eyes(0.62, 0.36, 0.13, 0.095, 0xffffff) };
     cache.set(key, p);
   }
   return p;
@@ -116,6 +141,14 @@ export class Creature {
   /** Thrown with the fireball power: explodes at the first hit. */
   hot = false;
   private ice: THREE.Mesh | null = null;
+  /** Seconds the sign with the right gesture stays above it after a wrong one. */
+  hint = 0;
+  /** Set by a wrong touch: it shakes or jiggles, and calms down. */
+  wobble = 0;
+  /** Seconds the fuse has burned in the hand. */
+  fuse = 0;
+  /** How it was taken or hit last: for the bonus for different gestures. */
+  by = '';
   held = { swing: 0, swingV: 0, tilt: 0, tiltV: 0 };
   private rig = new THREE.Group();
   private eye: THREE.Mesh;
@@ -130,20 +163,24 @@ export class Creature {
     const p = partsFor(kind, look);
     const body = new THREE.Mesh(p.body, painted);
     body.castShadow = true;
-    this.eye = new THREE.Mesh(p.eyes, painted);
+    this.eye = new THREE.Mesh(p.eyes, kind === 'villager' ? painted : shining);
     this.mouth = new THREE.Mesh(p.mouth, painted);
     this.rig.add(body, this.eye, this.mouth);
     const w = kind === 'villager' ? 0.23 : 0.29;
+    if (p.skin) { const m = new THREE.Mesh(p.skin.shape, p.skin.mat); m.castShadow = kind !== 'bomb'; m.renderOrder = kind === 'crystal' ? 0 : 2; this.rig.add(m); }
     for (const [g, x, y] of [[p.arm, -w, 0.56], [p.arm, w, 0.56], [p.leg, -0.1, 0.24], [p.leg, 0.1, 0.24]] as const) {
       const m = new THREE.Mesh(g, painted);
       m.position.set(x, y, 0);
       this.limbs.push(m);
+      // Jelly has no arms and legs, it hops.
+      m.visible = !this.soft;
       this.rig.add(m);
     }
     this.group.add(this.rig);
     this.group.scale.setScalar(this.stats.scale);
   }
 
+  get soft() { return this.kind === 'jelly' || this.kind === 'mini'; }
   get enemy() { return this.kind !== 'villager'; }
   get pos() { return this.group.position; }
   get height() { return TALL * this.stats.scale; }
@@ -212,6 +249,17 @@ export class Creature {
       ar.rotation.set(-2.7 + c * 2.6, 0, -0.1); al.rotation.set(-0.3, 0, 0);
       ll.rotation.x = lr.rotation.x = 0;
       r.position.y = Math.abs(Math.sin(t * 2.4)) * 0.03;
+    }
+    if (this.soft) {
+      // Hops, stretches in the air, spreads on the ground.
+      const hop = s === 'walk' || s === 'attack' || s === 'emerge' ? Math.sin(t * 7) : Math.sin(t * 3) * 0.3, up = Math.max(0, hop);
+      r.rotation.set(0, 0, s === 'fly' || s === 'held' ? Math.sin(t * 15) * 0.15 : 0);
+      if (s !== 'flat') { r.position.y = up * 0.24; sy = 1 + hop * 0.13; sx = 1 - hop * 0.08; }
+    }
+    if (this.wobble > 0) {
+      this.wobble = Math.max(0, this.wobble - dt * 1.9);
+      const k = Math.sin(this.wobble * 34) * this.wobble;
+      if (this.soft) { sx *= 1 + k * 0.3; sy *= 1 - k * 0.3; } else r.rotation.z += k * 0.3;
     }
     r.scale.set(sx, sy, sx);
   }

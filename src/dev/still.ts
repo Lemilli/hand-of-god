@@ -7,7 +7,7 @@ export class Still {
   s: HandState = { present: true, gesture: 'open', x: 0.5, y: 0.5, vx: 0, vy: 0, metrics: null, frame: null, anchor: { x: 0, y: 0 }, lostFor: 0, palm: true };
   other: OtherHand | null = null;
   private game: Game;
-  private gl: THREE.WebGLRenderer;
+  gl: THREE.WebGLRenderer;
 
   constructor(game: Game, gl: THREE.WebGLRenderer) { this.game = game; this.gl = gl; }
 

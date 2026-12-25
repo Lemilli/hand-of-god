@@ -33,7 +33,21 @@ export function gable(w: number, h: number, d: number) {
   return new THREE.ExtrudeGeometry(shape, { depth: w, bevelEnabled: false }).translate(0, 0, -w / 2).rotateY(Math.PI / 2);
 }
 
-export const painted = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: false });
+export const painted = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, flatShading: false });
+/** A thin edge of light, so small figures stay readable in the dark. */
+painted.onBeforeCompile = (s) => {
+  s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', `
+    float edge = pow(1. - abs(dot(normalize(vNormal), normalize(vViewPosition))), 2.6);
+    totalEmissiveRadiance += (vColor.rgb * .9 + vec3(.12, .14, .2)) * edge * .85 + vColor.rgb * .07;`);
+};
+/** Eyes that glow at night. */
+export const shining = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3 });
+export const eyeGlow = { value: 0 };
+shining.onBeforeCompile = (s) => {
+  s.uniforms.glow = eyeGlow;
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float glow;')
+    .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vColor.rgb * vColor.rgb * (.15 + glow * 1.5);');
+};
 export const paintedFlat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
 
 /** White dot that fades to nothing: for glows and sparks. */

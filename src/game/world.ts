@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { ball, box, cone, gable, merge, paintedFlat, piece, tube } from './shapes.ts';
+import { Scenery } from './scenery.ts';
+import { ball, box, cone, gable, merge, paintedFlat, piece, tube, eyeGlow } from './shapes.ts';
 import { seeded } from './waves.ts';
 
 export const ISLAND = { flat: 9, bottom: 12, depth: 1.3, sea: -0.62 };
@@ -40,13 +41,14 @@ export const STICKY = { from: 8.4, to: SHORE - 0.25 };
 const RED = new THREE.Color(0xff4a22);
 
 export class World {
+  private scenery: Scenery;
   scene = new THREE.Scene();
   houses: House[] = [];
   sun = new THREE.DirectionalLight(0xffffff, 2);
   private hemi = new THREE.HemisphereLight(0xffffff, 0x445533, 1);
   private seaU = {
     time: { value: 0 }, shallow: { value: new THREE.Color() }, deep: { value: new THREE.Color() },
-    foam: { value: new THREE.Color() }, shore: { value: SHORE }, haze: { value: new THREE.Color() },
+    foam: { value: new THREE.Color() }, shore: { value: SHORE }, haze: { value: new THREE.Color() }, night: { value: 0 }, sunset: { value: 0 },
   };
   /** 0..1, a giant is coming: the whole world turns red. */
   menace = 0;
@@ -73,6 +75,7 @@ export class World {
     HOUSES.forEach((h) => this.house(...h));
     TOWERS.forEach((t) => this.tower(t.x, t.z));
     this.extras();
+    this.scenery = new Scenery(this.scene, groundY, HOUSES.map(([x, z, turn, size]) => ({ x, z, turn, size })), ISLAND.sea);
     this.setPowers(1, 0, 0);
     this.setNight(0);
   }
@@ -81,7 +84,7 @@ export class World {
     const rings = 40, seg = 120, r = seeded(11);
     const g = new THREE.RingGeometry(0.01, ISLAND.bottom + 0.6, seg, rings).rotateX(-Math.PI / 2);
     const p = g.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color();
-    const grass = new THREE.Color(0x86bf57), grass2 = new THREE.Color(0x5f9f48), sand = new THREE.Color(0xf2d79b), wet = new THREE.Color(0xc79f68), path = new THREE.Color(0xd6b27c);
+    const grass = new THREE.Color(0x86bf57), grass2 = new THREE.Color(0x5f9f48), sand = new THREE.Color(0xffd382), wet = new THREE.Color(0xd99a5e), path = new THREE.Color(0xd6b27c);
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), z = p.getZ(i), d = Math.hypot(x, z), a = Math.atan2(z, x);
       const n = Math.sin(x * 1.3 + 1) * Math.sin(z * 1.1 + 2) + Math.sin(x * 0.45 - z * 0.6);
@@ -103,12 +106,20 @@ export class World {
 
     const parts: THREE.BufferGeometry[] = [];
     const free = (x: number, z: number, gap: number) => HOUSES.every(([hx, hz]) => Math.hypot(x - hx, z - hz) > gap) && TOWERS.every((t) => Math.hypot(x - t.x, z - t.z) > 1.6);
-    for (let i = 0, n = 0; i < 400 && n < 15; i++) {
+    for (let i = 0, n = 0; i < 600 && n < 16; i++) {
       const a = r() * 6.28, d = 5.2 + r() * 2.7, x = Math.cos(a) * d, z = Math.sin(a) * d, k = 0.75 + r() * 0.5;
-      if (!free(x, z, 2)) continue;
+      // Nothing tall in front: there it would hide whoever walks behind it.
+      if (!free(x, z, 2) || z > 3.6) continue;
       n++;
-      const green = [0x3f8a4c, 0x4f9a4a, 0x2f7a52][n % 3];
+      const green = [0x2f8f6a, 0x3f9a5a, 0x267a62][n % 3];
       parts.push(piece(tube(0.09, 0.13, 0.6, 6), 0x8a5a3a, { at: [x, 0.25 * k, z], scale: k }));
+      // Every second tree is in bloom.
+      if (n % 2) {
+        const pink = [0xffa9b8, 0xffc4c4, 0xff94a4, 0xffe0d8];
+        parts.push(piece(tube(0.08, 0.1, 0.5, 6), 0x7a4b3a, { at: [x, 0.7 * k, z], scale: k }));
+        for (let j = 0; j < 8; j++) { const t = r() * 6.28, d = j ? 0.36 + r() * 0.16 : 0; parts.push(piece(new THREE.IcosahedronGeometry(0.4 + r() * 0.14, 1), pink[j % 4], { at: [x + Math.cos(t) * d * k, (1.12 + r() * 0.5 + (j ? 0 : 0.35)) * k, z + Math.sin(t) * d * k], scale: k }, 0.1)); }
+        continue;
+      }
       for (const [y, w] of [[0.75, 0.62], [1.2, 0.48], [1.6, 0.32]]) parts.push(piece(cone(w, 0.75, 7), green, { at: [x, y * k, z], scale: k, rot: [0, r() * 3, 0] }, 0.12));
     }
     for (let i = 0; i < 34; i++) {
@@ -118,7 +129,7 @@ export class World {
     for (let i = 0; i < 130; i++) {
       const a = r() * 6.28, d = Math.sqrt(r()) * 8.2, x = Math.cos(a) * d, z = Math.sin(a) * d;
       if (!free(x, z, 1.5)) continue;
-      if (i % 4) parts.push(piece(cone(0.05, 0.22, 4), 0x6fae4a, { at: [x, 0.1, z], rot: [r() * 0.4, r() * 3, r() * 0.4] }));
+      if (i % 4) parts.push(piece(cone(0.05, 0.22, 4), 0xa4dc6a, { at: [x, 0.1, z], rot: [r() * 0.4, r() * 3, r() * 0.4] }));
       else parts.push(piece(ball(0.07, 6), [0xffe27a, 0xff9fb0, 0xffffff][i % 3], { at: [x, 0.14, z] }));
     }
     const deco = new THREE.Mesh(merge(parts), paintedFlat);
@@ -142,7 +153,7 @@ export class World {
       uniforms: this.seaU,
       vertexShader: 'varying vec3 w; void main(){ vec4 p = modelMatrix * vec4(position,1.); w = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }',
       fragmentShader: /* glsl */ `
-        uniform float time, shore; uniform vec3 shallow, deep, foam, haze; varying vec3 w;
+        uniform float time, shore, night, sunset; uniform vec3 shallow, deep, foam, haze; varying vec3 w;
         float hash(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5); }
         float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
           return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
@@ -158,7 +169,16 @@ export class World {
           // Waves rolling onto the beach.
           float wave = fract(d * .42 + time * .16);
           float line = smoothstep(.86, .95, wave) * (1. - smoothstep(1.2, 4.6, d)) + (1. - smoothstep(.12, .3, d));
-          c = mix(c, foam, clamp(line, 0., 1.) * .8);
+          // By day white foam, by night the waves glow blue by themselves.
+          vec3 light = mix(foam, vec3(.12, .85, 1.25) * (1.1 + .5 * sin(time * 1.2 + n * 9.)), night * .85);
+          c = mix(c, light, clamp(line, 0., 1.) * .85);
+          // Living sparks in the dark water near the beach.
+          vec2 cell = floor(p * 3.2); float h = hash(cell), sp = smoothstep(.2, .02, length(fract(p * 3.2) - .5 - (vec2(h, hash(cell + 7.)) - .5) * .5));
+          c += vec3(.15, .9, 1.2) * sp * step(.82, h) * pow(.5 + .5 * sin(time * (1. + h * 2.) + h * 60.), 6.) * night * (1. - smoothstep(2., 11., d)) * 1.6;
+          // The road of light: gold from the low sun, silver from the moon.
+          float road = exp(-pow((p.x - 5. - sin(p.y * .3) * .6) / (3. + max(0., -p.y) * .16), 2.)) * smoothstep(-6., -13., p.y);
+          float glitter = smoothstep(.6, .8, noise(p * vec2(1.6, 6.) + vec2(time * .4, -time * .9))) + smoothstep(.74, .8, noise(p * vec2(4., 13.) - time * .8)) * .8;
+          c += mix(vec3(1.3, .62, .28), vec3(.62, .78, 1.15), night) * road * glitter * (.35 + max(night, sunset) * .75);
           c = mix(c, haze, smoothstep(26., 90., r));
           gl_FragColor = vec4(c, 1.);
           #include <tonemapping_fragment>
@@ -293,23 +313,30 @@ export class World {
   }
 
   /** @param k 0 sunset, 0.5 deep night, 1 sunrise */
+  /** 0..1, how dark it is now. */
+  darkness = 0;
   setNight(k: number) {
     const night = (Math.sin(Math.PI * THREE.MathUtils.clamp(k, 0, 1)) ** 0.55) * (1 - Math.min(1, this.blaze * 1.6));
-    const warm = k < 0.5 ? new THREE.Color(0xffb070) : new THREE.Color(0xffd08a);
+    this.darkness = night;
+    eyeGlow.value = night;
+    // Pink evening, blue night, golden morning.
+    const evening = k < 0.5, warm = new THREE.Color(evening ? 0xffa06a : 0xffcf86);
     const c = (day: number, dark: number) => new THREE.Color(day).lerp(new THREE.Color(dark), night);
-    this.sun.color.copy(warm).lerp(new THREE.Color(0xa9c6ff), night);
-    this.sun.intensity = 3.1 - night * 0.9;
+    this.sun.color.copy(warm).lerp(new THREE.Color(0xa2acff), night);
+    this.sun.intensity = 3.5 - night * 1.75;
     const a = -0.9 + k * 1.8;
     this.sun.position.set(Math.sin(a) * 16, 22, 9 + Math.cos(a) * 3);
-    this.hemi.color.copy(c(0xffe3c8, 0x7f9be0));
-    this.hemi.groundColor.copy(c(0x8c7a55, 0x3a4a72));
-    this.hemi.intensity = 1.5 - night * 0.15;
-    this.seaU.shallow.value.copy(c(0x59c9c0, 0x2f8fae));
-    this.seaU.deep.value.copy(c(0x2a86ab, 0x123f73));
-    this.seaU.foam.value.copy(c(0xfff3df, 0xb9d9ff));
-    this.seaU.haze.value.copy(c(0xf5b98a, 0x1c3266));
+    this.hemi.color.copy(c(evening ? 0xffcfd8 : 0xffe8c8, 0x8c80ee));
+    this.hemi.groundColor.copy(c(evening ? 0x9a6a78 : 0x9a8a58, 0x5a3a92));
+    this.hemi.intensity = 1.5 - night * 0.4;
+    this.seaU.shallow.value.copy(c(evening ? 0x4fd0c4 : 0x5fdcc8, 0x1a86a6));
+    this.seaU.deep.value.copy(c(evening ? 0x3f7fc0 : 0x2f98bd, 0x0f2f72));
+    this.seaU.foam.value.copy(c(evening ? 0xffe6dc : 0xfff6e4, 0xa9d4ff));
+    this.seaU.haze.value.copy(c(evening ? 0xff9f9a : 0xffcf98, 0x1a2560));
+    this.seaU.night.value = night;
+    this.seaU.sunset.value = 1 - night;
     this.scene.background = this.seaU.haze.value;
-    this.windowMat.color.set(0xffc65c).multiplyScalar(0.7 + night * 0.9);
+    this.windowMat.color.set(0xffb648).multiplyScalar(0.8 + night * 2.2);
     if (this.blaze > 0.01) { this.sun.intensity += this.blaze * 2.2; this.hemi.intensity += this.blaze * 0.8; }
     if (this.dark > 0.01) {
       const k2 = 1 - this.dark * 0.86;
@@ -332,6 +359,7 @@ export class World {
   /** @param real the sea keeps moving even when time stands still */
   update(dt: number, camera: THREE.Camera, real = dt) {
     this.seaU.time.value += Math.max(dt, real * 0.5);
+    this.scenery.update(Math.max(dt, real * 0.4), this.darkness);
     this.houses.forEach((h, i) => { this.walls[i].visible = this.wallLevel > 0 && h.hp > 0; });
     for (const h of this.houses) {
       h.shake = Math.max(0, h.shake - dt * 3);

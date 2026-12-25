@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildMeteors, buildNight, DAWN, outcome, stars, waveAt, WAVES } from '../src/game/waves.ts';
+import { buildMeteors, buildNight, DAWN, outcome, SPECIALS, stars, waveAt, WAVES } from '../src/game/waves.ts';
 
 describe('night', () => {
   it('is the same for the same seed and different for another', () => {
@@ -10,7 +10,8 @@ describe('night', () => {
   it('gets harder and leaves pauses for the arm', () => {
     for (let seed = 1; seed < 50; seed++) {
       const n = buildNight(seed);
-      expect(n.length).toBe(WAVES.reduce((s, w) => s + w.count, 0));
+      const crowd = n.filter((s) => ['grunt', 'runner', 'brute'].includes(s.kind)).length;
+      expect(crowd).toBeGreaterThan(WAVES.reduce((s, w) => s + w.count, 0) * 0.75);
       const rate = WAVES.map((w, i) => n.filter((s) => s.wave === i).length / (w.to - w.from));
       expect(rate[1]).toBeGreaterThan(rate[0]);
       expect(rate[2]).toBeGreaterThan(rate[1]);
@@ -24,10 +25,22 @@ describe('night', () => {
     }
   });
 
+  it('asks for different gestures: every special kind has a place, and the same scene never repeats', () => {
+    for (let seed = 1; seed < 40; seed++) {
+      const kinds = (night: number) => new Set(buildNight(seed, night).map((s) => s.kind));
+      expect(kinds(1).has('bomb') && kinds(1).has('crystal')).toBe(true);
+      expect(kinds(1).has('jelly')).toBe(false);
+      for (const night of [2, 3, 6, 12]) for (const k of SPECIALS) expect(kinds(night).has(k)).toBe(true);
+      // Every wave from the third night on needs at least two kinds of answer.
+      const late = buildNight(seed, 6).filter((s) => s.wave > 0);
+      for (const wave of [1, 2]) expect(new Set(late.filter((s) => s.wave === wave && (SPECIALS as string[]).includes(s.kind)).map((s) => s.kind)).size).toBeGreaterThan(1);
+    }
+  });
+
   it('gets harder with every night, up to a limit', () => {
     const size = [1, 2, 3, 5, 10, 30].map((n) => buildNight(4, n).length);
     for (let i = 1; i < size.length - 1; i++) expect(size[i]).toBeGreaterThan(size[i - 1]);
-    expect(size[size.length - 1]).toBeLessThan(size[0] * 3.5);
+    expect(size[size.length - 1]).toBeLessThan(size[0] * 4.2);
     for (const s of buildNight(4, 30)) expect(s.t).toBeLessThan(DAWN - 8);
   });
 

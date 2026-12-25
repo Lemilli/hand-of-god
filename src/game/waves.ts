@@ -1,4 +1,36 @@
-export type EnemyKind = 'grunt' | 'runner' | 'brute';
+export type EnemyKind = 'grunt' | 'runner' | 'brute' | SpecialKind | 'mini' | 'bare';
+/** Each of these gives in to one gesture only: a pinch, a slap, the whole hand. */
+export type SpecialKind = 'bomb' | 'crystal' | 'jelly';
+export const SPECIALS: SpecialKind[] = ['bomb', 'crystal', 'jelly'];
+
+/** Small puzzles. In each one a different gesture is clearly the best. */
+const SCENES: Record<string, EnemyKind[]> = {
+  bomb: ['bomb'], crystal: ['crystal'], jelly: ['jelly'],
+  /** Pinch the bomb and give it back to its friends. */
+  party: ['grunt', 'grunt', 'bomb', 'grunt', 'grunt', 'runner'],
+  /** Fingers slide off the front row: slap. */
+  wall: ['crystal', 'crystal', 'crystal', 'grunt', 'grunt'],
+  /** A slap makes more of them: scoop them all up. */
+  family: ['mini', 'mini', 'jelly', 'mini', 'mini', 'mini'],
+  /** Three different answers right after each other. */
+  mix: ['bomb', 'crystal', 'jelly'],
+};
+
+/** The first two nights show the new ones slowly, one by one. Later nights mix them. */
+function scenesOf(night: number, r: () => number): { t: number; scene: string }[] {
+  if (night === 1) return [{ t: 46, scene: 'bomb' }, { t: 66, scene: 'party' }, { t: 95, scene: 'crystal' }, { t: 111, scene: 'wall' }, { t: 126, scene: 'party' }];
+  if (night === 2) return [{ t: 12, scene: 'crystal' }, { t: 45, scene: 'jelly' }, { t: 60, scene: 'party' }, { t: 77, scene: 'family' }, { t: 95, scene: 'wall' }, { t: 107, scene: 'family' }, { t: 131, scene: 'party' }];
+  const all = ['party', 'wall', 'family'], out: { t: number; scene: string }[] = [];
+  // The same scene never comes twice in a row, so the same gesture does not either.
+  let last = '';
+  const next = () => { const o = all.filter((s) => s !== last); return (last = o[Math.floor(r() * o.length)]); };
+  const fill = (from: number, to: number, n: number) => { for (let i = 0; i < n; i++) out.push({ t: from + ((i + r() * 0.6) / n) * (to - from), scene: next() }); };
+  fill(8, 28, 1 + Math.floor(night / 5));
+  fill(46, 80, Math.min(5, 2 + Math.floor(night / 3)));
+  out.push({ t: 93, scene: 'mix' });
+  fill(99, 131, Math.min(8, 3 + Math.floor(night / 2)));
+  return out;
+}
 
 export interface Spawn { t: number; kind: EnemyKind; angle: number; wave: number }
 export interface Wave { from: number; to: number; count: number; runners: number; brutes: number; group: number }
@@ -35,7 +67,8 @@ export const nightBrutes = (night: number) => Math.min(2.6, 1 + 0.12 * late(nigh
 
 /** The whole night as a list, sorted by time. Same seed and number, same night. */
 export function buildNight(seed: number, night = 1): Spawn[] {
-  const more = nightCrowd(night);
+  // Part of the crowd gives its place to the scenes.
+  const more = nightCrowd(night) * 0.8;
   const r = seeded(seed), out: Spawn[] = [];
   WAVES.forEach((plan, wave) => {
     const w = { ...plan, count: Math.round(plan.count * more), runners: Math.round(plan.runners * more), brutes: Math.round(plan.brutes * more * nightBrutes(night)) };
@@ -53,6 +86,11 @@ export function buildNight(seed: number, night = 1): Spawn[] {
       g.forEach((kind, n) => out.push({ t: w.from + p * (w.to - w.from) + n * 0.45, kind, angle: angle + (n - 1) * 0.13, wave }));
     });
   });
+  for (const { t, scene } of scenesOf(night, r)) {
+    const kinds = SCENES[scene], from = r() * Math.PI * 2, wave = waveAt(t).index;
+    // A mix comes from three sides at once, everybody else walks together.
+    kinds.forEach((kind, i) => out.push({ t: t + i * 0.12, kind, wave, angle: from + (scene === 'mix' ? (i * Math.PI * 2) / 3 : (i - (kinds.length - 1) / 2) * 0.085) }));
+  }
   return out.sort((a, b) => a.t - b.t);
 }
 

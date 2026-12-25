@@ -48,6 +48,18 @@ Green rings show where a carried villager is useful. On the tower they throw roc
 
 The yellow ring sits on whoever a pinch would take, and that enemy freezes in fear, so there is no need to aim exactly. **Meteors.** A red circle shows where one will land. An open palm above it raises a shield. A slap in the last half second is a perfect hit and knocks it into the sky. 
 
+**New enemies, one gesture each.** The first time one of them comes, time almost stops, and the game shows what to do.
+
+| Enemy | What works | What does not |
+| --- | --- | --- |
+| Bomb imp | Pinch it and throw it: it flies to the thickest crowd and blows up | A fist or a slap sets it off in your hand |
+| Crystal imp | Slap: the shell breaks | Fingers slip off, by pinch and by fist |
+| Jelly | Close the whole hand, throw it into the sea | A slap splits it into four, a pinch slips |
+
+Slaps in a row get weaker until you grab somebody or rest. Three different gestures within eight seconds pay a "Divine mix" bonus.
+
+**Photo.** After each night the game shows a picture of the best moment, in 4:5 with a title. It stays in memory, a file is made only when you press "Save photo". With a camera your hand is in it, cut out of the video.
+
 **The giant.** From night 2 a giant meteor comes. With a camera it takes both hands: two glowing palms show where they go, and each one turns gold when the game sees your hand. With one hand the giant tips over the open side, the game says "Too heavy", and the shield breaks in about 9 seconds. Catch it with both palms, then pump it: pull your hands back to gather light, push them to the camera to hit. Three good pushes break its fall. A push right when it lands on the shield counts double. Then the world goes dark and one last push sends it into space and every enemy off the island. A small move of the hands is enough. If you only hold, the shield breaks after about 16 seconds. One hand can still win with about ten quick pushes, for people who play with one. A mouse or a finger counts as both hands.
 
 **Powers.** After every night won you pick one of three powers, and the next night starts at once. With a camera, grab a card with a pinch or a fist, or hold your palm over it for about two seconds. There are ten powers with 1 to 3 levels: a wider slap, a bigger grip, thrown enemies that explode, a slap that freezes, lightning from a blocked meteor, a second tower, guards, stone walls, builders and sticky sand. They are kept on this device. "Start over from night 1" clears them. Seven of them can be tried in the Playground.

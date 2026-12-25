@@ -90,7 +90,7 @@ export class Sound {
 
   private bell(f: number, dur: number, vol: number, delay = 0) {
     // Struck glass: a few partials that do not line up, high ones die first.
-    [[1, 1], [2.41, 0.6], [3.93, 0.42], [5.7, 0.28], [8.1, 0.16]].forEach(([k, v], i) => this.tone('sine', f * k, f * k * 0.995, dur / (1 + i * 0.55), vol * v, delay));
+    [[1, 1], [2.41, 0.6], [3.93, 0.42], [5.7, 0.28], [8.1, 0.16]].forEach(([k, v], i) => f * k < 14000 && this.tone('sine', f * k, f * k * 0.995, dur / (1 + i * 0.55), vol * v, delay));
   }
 
   meteorWarn(giant: boolean) {
@@ -191,6 +191,25 @@ export class Sound {
     if (!this.ok('power', 0.3)) return;
     [392, 523, 659, 784, 1047].forEach((f, i) => { this.bell(f, 1.3, 0.17, i * 0.07); this.tone('triangle', f / 2, f / 2, 1.2, 0.09, i * 0.07); });
     this.hiss('bandpass', 500, 5200, 0.8, 0.3, 0, 0.8);
+  }
+  /** Fingernails on glass. */
+  clink() { if (this.ok('clink', 0.08)) { this.bell(2350, 0.35, 0.16); this.bell(3140, 0.25, 0.1, 0.03); } }
+  shatter() {
+    if (!this.ok('shatter', 0.05)) return;
+    this.hiss('highpass', 5200, 2600, 0.35, 0.5);
+    for (let i = 0; i < 7; i++) this.bell(1500 + Math.random() * 2600, 0.5, 0.1, i * 0.032);
+    this.tone('sine', 170, 50, 0.22, 0.6);
+  }
+  squish(k: number) {
+    if (!this.ok('squish', 0.06)) return;
+    this.tone('sine', 190, 520, 0.12, 0.3 * k); this.tone('sine', 420, 150, 0.16, 0.26 * k, 0.09); this.hiss('bandpass', 700, 1600, 0.12, 0.2 * k, 0, 3);
+  }
+  ouch() { if (this.ok('ouch', 0.3)) { this.tone('sawtooth', 420, 130, 0.42, 0.18, 0.05, 5); this.hiss('highpass', 3000, 5200, 0.9, 0.12, 0.15); } }
+  /** Someone new walks on the stage. */
+  meet() {
+    if (!this.ok('meet', 0.5)) return;
+    this.tone('sine', 130, 52, 0.7, 0.7); this.hiss('bandpass', 2600, 300, 0.6, 0.3);
+    [330, 392, 494].forEach((f, i) => this.bell(f, 1, 0.16, 0.12 + i * 0.09));
   }
   giantLand() {
     if (!this.ok('land', 0.1)) return;

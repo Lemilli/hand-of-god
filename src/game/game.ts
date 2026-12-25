@@ -7,10 +7,12 @@ import { Sound } from './audio.ts';
 import { Creature, type Kind } from './creature.ts';
 import { Fx } from './fx.ts';
 import { GRAB_RADIUS, HandView, SLAM_FALL } from './handView.ts';
+import { Look } from './look.ts';
 import { type MeteorKind, Meteors } from './meteors.ts';
-import { buildMeteors, buildNight, DAWN, type MeteorPlan, nightHit, nightSpeed, outcome, type Spawn, stars, waveAt } from './waves.ts';
+import { buildMeteors, buildNight, DAWN, type MeteorPlan, nightHit, nightSpeed, outcome, type Spawn, type SpecialKind, SPECIALS, stars, waveAt } from './waves.ts';
 import { Bolts } from './powerArt.ts';
 import { clean, type PowerId, type Powers, WORTH } from './powers.ts';
+import { DROPS, SHARDS, signFor, skinTime } from './specialArt.ts';
 import { groundY, type House, ISLAND, REPAIR_REACH, SHORE, STICKY, TOWERS, World } from './world.ts';
 
 const STEP = 1 / 60;
@@ -23,7 +25,14 @@ const FULL_HAND = 10;
 const VILLAGERS = 7;
 /** Aim help. A closing hand twitches, so a pinch takes whoever was targeted during this time before it. */
 export const AIM = { memory: 0.38, skip: 0.04, slack: 1.6, fear: 0.35, zonePull: 1.1 };
-const POINTS: Record<Kind, number> = { villager: 0, grunt: 10, runner: 15, brute: 40 };
+const POINTS: Record<Kind, number> = { villager: 0, grunt: 10, runner: 15, brute: 40, bomb: 30, crystal: 35, jelly: 20, mini: 10, bare: 5 };
+const special = (k: Kind): k is SpecialKind => (SPECIALS as string[]).includes(k);
+/** A bomb in the wrong hand: how long the hand is burnt, how long the fuse lasts in the fingers. */
+const BOMB = { burn: 2, fuse: 5.5, radius: 2.9, atHouse: 1.7 };
+/** Slaps in a row get weaker. Grabbing somebody, or a rest, brings the strength back. */
+export const TIRED = { size: [1, 0.9, 0.7, 0.5, 0.36, 0.28], rest: 5 };
+/** Meeting a new enemy: the world almost stops until the right gesture, or for this long. */
+const MEET = { slow: 0.07, max: 9 };
 
 export type GameNews =
   | { type: 'bunch'; count: number }
@@ -33,6 +42,15 @@ export type GameNews =
   | { type: 'crash'; giant: boolean }
   | { type: 'fight'; what: 'catch' | 'push' | 'perfect' | 'weak' | 'join' | 'final' }
   | { type: 'sweep'; count: number }
+  /** The first one of its kind stands in front of the player, and how that ended. */
+  | { type: 'meet'; kind: SpecialKind }
+  | { type: 'met'; kind: SpecialKind; done: boolean }
+  /** Beaten with the right gesture. */
+  | { type: 'beat'; kind: SpecialKind }
+  | { type: 'mix' }
+  | { type: 'tired' }
+  /** Worth a photo: how good it was, its name, and when it looks best. */
+  | { type: 'moment'; value: number; title: string; delay: number }
   | { type: 'wave'; index: number }
   | { type: 'rest' }
   | { type: 'houseLost'; left: number }
@@ -86,6 +104,19 @@ export class Game {
   private swept = { n: 0, until: 0 };
   /** What the player has picked between the nights. */
   powers: Powers = {};
+  /** How many of each special enemy were beaten, ever. The sign above them goes away with practice. */
+  known: Record<SpecialKind, number> = { bomb: 0, crystal: 0, jelly: 0 };
+  private signs: THREE.Sprite[] = [];
+  /** The one that is being introduced. */
+  meeting: Creature | null = null;
+  private meetTime = 0;
+  private met = new Set<SpecialKind>();
+  /** Seconds the hand is burnt and cannot do anything. */
+  burnt = 0;
+  private lately: { by: string; t: number }[] = [];
+  private mixReady = 0;
+  /** Slaps in a row, slowly forgotten. */
+  tired = 0;
   private bolts: Bolts;
   private zaps: { t: number; x: number; z: number; c: Creature }[] = [];
   private night: Spawn[] = [];
@@ -117,7 +148,9 @@ export class Game {
   private kick = 0;
   private sorry = 0;
   private closeAt = new THREE.Vector3();
-  private look = new THREE.Vector3();
+  private lookTo = new THREE.Vector3();
+  look = new Look(matchMedia('(pointer: coarse)').matches ? 2 : 4);
+  private seen = new THREE.Vector2();
   private ground = new THREE.Vector3();
   private lift = 0;
   private lastGrip = new THREE.Vector3();
@@ -150,6 +183,7 @@ export class Game {
         this.tally.score += 200;
         this.onPopup?.(two ? 'INTO SPACE!' : 'PUSHED BACK!', new THREE.Vector3(m.x, 5, m.z), 'epic');
         this.shockwave(m.x, m.z);
+        this.onNews?.({ type: 'moment', value: two ? 100 : 60, title: two ? 'INTO SPACE!' : 'PUSHED BACK!', delay: 0.55 });
         this.onNews?.({ type: 'block', giant: true, perfect: two });
       },
     });
@@ -233,6 +267,8 @@ export class Game {
     this.candidate = null;
     for (const r of this.rocks) this.world.scene.remove(r.mesh);
     this.rocks = []; this.slams = []; this.zaps = [];
+    this.meeting = null; this.burnt = this.tired = 0; this.lately = [];
+    this.met.clear();
     this.meteors.clear();
     this.world.menace = this.world.dark = this.world.blaze = this.nextStar = this.close = 0;
     this.world.resetHouses();
@@ -310,11 +346,12 @@ export class Game {
   update(real: number, s: HandState, events: GestureEvent[], mirror = true, crop: Crop | null = null, other: OtherHand | null = null) {
     const cam = this.camera, fight = this.meteors.fight, star = this.meteors.giant;
     // The camera leans in during the fight, most of all before the last push.
-    this.close += ((fight ? (fight.stage === 'final' ? 1 : 0.4 + fight.level * 0.12) : 0) - this.close) * Math.min(1, real * (fight ? 2.6 : 3.4));
+    this.close += ((fight ? (fight.stage === 'final' ? 1 : 0.4 + fight.level * 0.12) : this.meeting ? 0.62 : 0) - this.close) * Math.min(1, real * (fight ? 2.6 : 3.4));
     if (star) this.closeAt.set(star.x, 1.5, star.z);
+    else if (this.meeting) this.closeAt.lerp(this.tmp.copy(this.meeting.pos).setY(1), this.close < 0.1 ? 1 : Math.min(1, real * 5));
     cam.position.copy(this.camBase).lerp(this.tmp.copy(this.closeAt).add(this.camBase).sub(this.lookAt), this.close * 0.55);
     cam.position.lerp(this.closeAt, this.close * 0.24);
-    cam.lookAt(this.look.copy(this.lookAt).lerp(this.closeAt, this.close * 0.55));
+    cam.lookAt(this.lookTo.copy(this.lookAt).lerp(this.closeAt, this.close * 0.55));
     cam.updateMatrixWorld();
 
     this.clockReal += real;
@@ -322,8 +359,13 @@ export class Game {
     for (const e of events) this.handle(e);
 
     // While a giant hangs on the shield the rest of the world crawls: this moment is about the hands.
-    const dt = real * this.timeScale * this.fx.slow * (this.meteors.fight ? (this.meteors.fight.stage === 'final' ? 0.03 : 0.3) : 1);
+    const dt = real * this.timeScale * this.fx.slow * (this.meteors.fight ? (this.meteors.fight.stage === 'final' ? 0.03 : 0.3) : this.meeting ? MEET.slow : 1);
     this.time += dt;
+    skinTime.value += real;
+    this.burnt = Math.max(0, this.burnt - real);
+    this.tired = Math.max(0, this.tired - (real * this.timeScale) / TIRED.rest);
+    if (this.burnt && Math.random() < real * 30) this.fx.smoke(this.grip.x + (Math.random() - 0.5) * 1.4, this.grip.y + 0.4, this.grip.z);
+    this.introduce(real);
     this.slamReady = Math.max(0, this.slamReady - real);
     this.lift += ((this.held.length ? 1 : 0) - this.lift) * Math.min(1, real * 10);
     if (s.present) this.at(s.x, s.y, HOVER + (CARRY - HOVER) * this.lift, this.grip);
@@ -354,6 +396,7 @@ export class Game {
     if (s.gesture === 'blade' && !this.held.length) this.sweep(real);
     for (const c of [...this.creatures]) this.live(c, dt);
     this.crowd();
+    this.showSigns();
     this.moveRocks(dt);
     this.heldMotion(real);
     this.world.update(dt, cam, real);
@@ -380,7 +423,7 @@ export class Game {
     this.fx.update(this.meteors.fight ? real * this.timeScale * this.fx.slow * (this.meteors.fight.stage === 'final' ? 0.35 : 0.95) : dt, real);
     if (this.time > this.comboUntil) this.combo = 0;
 
-    this.hand.update(real, s, mirror, crop, cam, this.grip, this.ground, this.candidate && { ...this.candidate.pos, r: this.candidate.stats.scale }, this.zone, this.held.length);
+    this.hand.update(real, s, mirror, crop, cam, this.grip, this.ground, this.candidate && !this.slippery(this.candidate) ? { ...this.candidate.pos, r: this.candidate.stats.scale } : null, this.zone, this.held.length);
     if (other) this.otherHand.update(real, other.state, mirror, other.crop, cam, this.otherGrip, this.otherGrip, null, this.otherGrip, 0);
     else this.otherHand.hide(real);
     const guard = this.meteors.falling && palms.length ? 1 : 0;
@@ -396,8 +439,12 @@ export class Game {
 
   render(gl: THREE.WebGLRenderer) {
     gl.autoClear = false;
-    gl.clear();
-    gl.render(this.world.scene, this.camera);
+    const w = gl.domElement.width, h = gl.domElement.height;
+    if (w !== this.seen.x || h !== this.seen.y) { this.seen.set(w, h); this.look.resize(w, h); }
+    this.look.night = this.world.darkness;
+    // The blur steps back when the camera leans in.
+    this.look.blur = 1 - this.close * 0.4;
+    this.look.draw(gl, this.world.scene, this.camera, this.clockReal);
     gl.clearDepth();
     for (const h of [this.otherHand, this.hand]) {
       if (!h.shown) continue;
@@ -531,7 +578,7 @@ export class Game {
       v.copy(c.pos).sub(cursor);
       v.y += c.height * 0.5;
       // Distance across the screen, in world units. Big ones are easier to hit.
-      const d = Math.hypot(v.dot(right), v.dot(up)) - (c.stats.scale - 1) * 0.4 - (c.enemy ? 0.25 : 0) - (c === this.candidate ? 0.2 : 0) + (c.state === 'guard' ? 0.35 : 0);
+      const d = Math.hypot(v.dot(right), v.dot(up)) - (c.stats.scale - 1) * 0.4 - (c.enemy ? 0.25 : 0) - (c === this.candidate ? 0.2 : 0) + (c.state === 'guard' ? 0.35 : 0) + (this.slippery(c) ? 0.5 : 0) - (c.kind === 'bomb' ? 0.25 : 0);
       if (d < reach) found.push({ c, d });
     }
     return found.sort((a, b) => a.d - b.d);
@@ -557,8 +604,9 @@ export class Game {
 
   private grab(e: GestureEvent) {
     const c = this.meant(e.x, e.y);
-    if (!c || this.held.length) return;
-    this.take(c);
+    if (!c || this.held.length || this.burnt) return;
+    if (this.slippery(c)) { this.refuse(c); return; }
+    this.take(c, 'pinch');
     this.sound.grab(c.enemy);
     this.onNews?.({ type: 'lift', enemy: c.enemy });
   }
@@ -573,14 +621,18 @@ export class Game {
   }
 
   private grabAll(e: GestureEvent) {
-    if (this.mode === 'over') return;
+    if (this.mode === 'over' || this.burnt) return;
     const p = this.at(e.x, e.y, HOVER, new THREE.Vector3());
     const at = this.bunchCentre(p.x, p.z);
     p.x = at.x; p.z = at.z;
-    const all = this.inCircle(p.x, p.z).slice(0, FULL_HAND + this.level('grab') * 4 - this.held.length);
+    const found = this.inCircle(p.x, p.z), bomb = found.find((c) => c.kind === 'bomb'), hard = found.filter((c) => c.kind === 'crystal');
+    // The whole hand presses the bomb, and it goes off right there.
+    if (bomb) { this.ouch(bomb); return; }
+    if (hard.length) this.refuse(hard[0]);
+    const all = found.filter((c) => c.kind !== 'crystal').slice(0, FULL_HAND + this.level('grab') * 4 - this.held.length);
     this.fx.ring(p.x, groundY(p.x, p.z) + 0.08, p.z, this.grabReach, 0xffd94a, 0.35);
     if (!all.length) return;
-    for (const c of all) this.take(c);
+    for (const c of all) this.take(c, 'fist');
     this.sound.grab(all[0].enemy);
     if (this.held.length > 1) {
       this.sound.combo(Math.min(5, this.held.length - 1));
@@ -590,7 +642,137 @@ export class Game {
     this.onNews?.({ type: 'bunch', count: this.held.length });
   }
 
-  private take(c: Creature) {
+  /** Fingers cannot hold it: crystal is too smooth, a big jelly slips through a pinch. */
+  private slippery(c: Creature) { return c.kind === 'crystal' || c.kind === 'jelly'; }
+
+  /** The wrong gesture: it slips out, says why, and shows the right one. */
+  private refuse(c: Creature) {
+    c.wobble = 1; c.hint = 5;
+    if (c.kind === 'crystal') {
+      this.sound.clink();
+      this.fx.burst(c.pos.x, 1.2, c.pos.z, 9, [0xffffff, 0x8ff4ff], { speed: 4, up: 4, size: 0.08, life: 0.4, glow: true });
+      this.popup('TOO SLIPPERY!', c, 'info', 0.6);
+    } else {
+      this.sound.squish(0.6);
+      this.fx.burst(c.pos.x, 0.9, c.pos.z, 8, DROPS, { speed: 3, up: 4, size: 0.1, life: 0.5 });
+      this.popup('SLIPPED OUT!', c, 'info', 0.6);
+    }
+  }
+
+  /** A bomb pressed by a fist or a slap: smoke, a burnt hand, cracked walls, and nobody is beaten. */
+  private ouch(c: Creature) {
+    const { x, z } = c.pos;
+    this.blast(x, z, BOMB.radius, 0.8);
+    this.remove(c);
+    this.burnt = BOMB.burn;
+    this.combo = 0;
+    this.sound.ouch();
+    this.onPopup?.('OUCH! Pinch bombs', new THREE.Vector3(x, 2.6, z), 'bad');
+    for (const h of this.world.houses) if (h.hp > 0 && this.mode === 'night' && Math.hypot(h.x - x, h.z - z) < h.r + 2.6) this.hurtHouse(h, 28);
+    for (const o of [...this.creatures]) {
+      const dx = o.pos.x - x, dz = o.pos.z - z, d = Math.hypot(dx, dz) || 0.1;
+      if (!o.onFeet || d > BOMB.radius) continue;
+      this.launch(o, ((dx / d) * 5) / o.stats.weight, 6 / o.stats.weight, ((dz / d) * 5) / o.stats.weight);
+    }
+  }
+
+  private blast(x: number, z: number, r: number, k: number) {
+    const y = groundY(x, z);
+    this.fx.flare(x, y + 0.7, z, r * 0.62, 0xffa030, 0.3);
+    this.fx.ring(x, y + 0.1, z, r, 0xffb050, 0.38);
+    this.fx.burst(x, y + 0.5, z, Math.round(40 * k), [0xfff2b0, 0xffb347, 0xff6a1f], { speed: 5 + r * 2, up: 7, size: 0.17, life: 0.6, g: 13, glow: true });
+    this.fx.burst(x, y + 0.3, z, 9, [0x3a2f33, 0x5b4a48], { speed: 5, up: 7, size: 0.18, life: 0.9, g: 16 });
+    this.fx.hit(0.5 * k, 40);
+    this.sound.boom(k);
+  }
+
+  /** A slap breaks the crystal shell. What was inside runs home. */
+  private shatter(c: Creature) {
+    const { x, z } = c.pos;
+    this.fx.burst(x, 0.9, z, 16, SHARDS, { speed: 10, up: 11, size: 0.09, life: 0.9, g: 17, glow: true });
+    this.fx.burst(x, 0.8, z, 26, SHARDS, { speed: 9, up: 11, size: 0.21, life: 1.2, g: 21, gem: true });
+    this.fx.flare(x, 1, z, 0.75, 0x3f8fe0, 0.16);
+    this.fx.ring(x, 0.12, z, 2.8, 0x9fe6ff, 0.4);
+    this.fx.hit(0.4, 45);
+    this.sound.shatter();
+    this.reward(c, 'SHATTERED!');
+    this.tally.squashed++;
+    this.beaten('crystal');
+    this.remove(c);
+    const b = this.add('bare', x, z);
+    b.set('flee');
+    b.wobble = 1;
+  }
+
+  /** Hitting a big jelly only makes more of them. */
+  private split(c: Creature, x: number, z: number, wrong: boolean) {
+    const from = c.pos.clone();
+    this.fx.burst(from.x, 0.7, from.z, 26, DROPS, { speed: 6, up: 7, size: 0.15, life: 0.8, g: 16 });
+    this.sound.squish(1);
+    if (wrong) this.popup('IT SPLIT!', c, 'info', 0.6);
+    this.remove(c);
+    const away = Math.atan2(from.z - z, from.x - x);
+    for (let i = 0; i < 4; i++) {
+      const a = away + (i - 1.5) * 1.1, m = this.add('mini', from.x + Math.cos(a) * 0.5, from.z + Math.sin(a) * 0.5);
+      m.hint = wrong ? 4 : 0;
+      this.launch(m, Math.cos(a) * 3.4, 6, Math.sin(a) * 3.4);
+    }
+  }
+
+  private beaten(kind: SpecialKind) {
+    this.known[kind]++;
+    this.onNews?.({ type: 'beat', kind });
+    if (this.meeting?.kind === kind) this.endMeeting(true);
+  }
+
+  /** The first special enemy of its kind gets a moment on the stage. */
+  private introduce(real: number) {
+    const m = this.meeting;
+    if (m) {
+      this.meetTime += real;
+      // A thrown bomb and a grabbed jelly end it too: the player has understood.
+      if (m.state === 'held' || m.state === 'fly') this.endMeeting(m.by === (m.kind === 'bomb' ? 'pinch' : 'fist'));
+      else if (this.meetTime > MEET.max || !m.onFeet || this.mode !== 'night' || this.meteors.falling) this.endMeeting(false);
+      return;
+    }
+    if (this.mode !== 'night' || this.held.length || this.meteors.falling || this.burnt) return;
+    const c = this.creatures.find((o) => special(o.kind) && !this.known[o.kind] && !this.met.has(o.kind) && o.onFeet && Math.hypot(o.pos.x, o.pos.z) < 8.6);
+    if (!c) return;
+    this.meeting = c;
+    this.meetTime = 0;
+    this.met.add(c.kind as SpecialKind);
+    this.sound.meet();
+    this.onNews?.({ type: 'meet', kind: c.kind as SpecialKind });
+  }
+
+  private endMeeting(done: boolean) {
+    const kind = this.meeting?.kind as SpecialKind;
+    this.meeting = null;
+    this.onNews?.({ type: 'met', kind, done });
+  }
+
+  /** Small bubbles with the right gesture, until the player knows it, or after a mistake. */
+  private showSigns() {
+    let n = 0;
+    for (const c of this.creatures) {
+      const kind = c.kind === 'mini' ? 'jelly' : c.kind;
+      if (!special(kind) || !c.onFeet) continue;
+      const big = c === this.meeting;
+      if (!big && c.hint <= 0 && (c.kind === 'mini' || this.known[kind] > 3)) continue;
+      const s = this.signs[n] ??= new THREE.Sprite(signFor(kind));
+      if (!s.parent) { s.renderOrder = 12; this.world.scene.add(s); }
+      n++;
+      s.material = signFor(kind);
+      s.visible = true;
+      s.position.set(c.pos.x, c.pos.y + c.height * 1.18 + 0.75 + Math.sin(this.clockReal * 4 + c.id) * 0.06, c.pos.z);
+      s.scale.setScalar(big ? 1.7 + Math.sin(this.clockReal * 7) * 0.12 : 1.15);
+    }
+    for (; n < this.signs.length; n++) this.signs[n].visible = false;
+  }
+
+  private take(c: Creature, by: string) {
+    if (c.enemy) this.tired = 0;
+    c.by = by; c.fuse = 0;
     this.fx.dust(c.pos.x, c.pos.z, c.pos.y + 0.1, 5, 0.7);
     this.dropBody(c);
     c.set('held');
@@ -660,13 +842,32 @@ export class Game {
         }
       }
     }
+    // A bomb flies to the thickest crowd in the direction of the throw: the idea matters, not the aim.
+    const aim = c.kind === 'bomb' && !soft ? this.crowdAhead(c, vx / speed, vz / speed) : null;
+    if (aim) {
+      const up = 2.4 + speed * 0.32, air = (up + Math.sqrt(up * up + 2 * GRAVITY * Math.max(0, c.pos.y))) / GRAVITY;
+      vx = (aim.pos.x - c.pos.x) / air; vz = (aim.pos.z - c.pos.z) / air;
+    }
     speed = Math.hypot(vx, vz);
     c.byPlayer = true;
     c.from = { x: c.pos.x, z: c.pos.z };
     this.launch(c, vx, soft ? 0 : 2.4 + speed * 0.32, vz);
-    c.hot = c.enemy && !soft && this.level('boom') > 0;
+    c.hot = c.enemy && !soft && (this.level('boom') > 0 || c.kind === 'bomb');
     if (soft) this.sound.drop();
     else this.sound.scream(c.enemy, Math.min(1, speed / 24));
+  }
+
+  /** The enemy with the most friends around, within a cone in front of the throw. */
+  private crowdAhead(c: Creature, dx: number, dz: number) {
+    const foes = this.creatures.filter((o) => o !== c && o.enemy && o.onFeet && o.kind !== 'bare' && Math.hypot(o.pos.x, o.pos.z) < SHORE);
+    let best: Creature | null = null, top = 0;
+    for (const o of foes) {
+      const x = o.pos.x - c.pos.x, z = o.pos.z - c.pos.z, d = Math.hypot(x, z) || 0.1, turn = (x * dx + z * dz) / d;
+      if (turn < 0.78 || d < 1.5 || d > 15) continue;
+      const value = foes.filter((f) => f.pos.distanceTo(o.pos) < BOMB.radius).length * turn * turn;
+      if (value > top) { top = value; best = o; }
+    }
+    return best;
   }
 
   /** A gentle drop on a job: the tower or a damaged house. */
@@ -710,7 +911,7 @@ export class Game {
   }
 
   private slam(e: GestureEvent) {
-    if (this.slamReady > 0 || this.held.length || this.mode === 'over') return;
+    if (this.slamReady > 0 || this.held.length || this.mode === 'over' || this.burnt) return;
     const p = this.at(e.x, e.y, HOVER, new THREE.Vector3());
     // A slap at the right moment knocks a meteor away instead of hitting the ground.
     if (this.meteors.slap(p.x, p.z)) return;
@@ -718,7 +919,7 @@ export class Game {
     // Land on the enemy that is almost under the fist.
     const near = this.creatures.filter((c) => c.enemy && c.onFeet).map((c) => ({ c, d: Math.hypot(c.pos.x - p.x, c.pos.z - p.z) })).sort((a, b) => a.d - b.d)[0];
     if (near && near.d < this.reach + 0.5) p.lerp(this.tmp.set(near.c.pos.x, p.y, near.c.pos.z), 0.75);
-    this.hand.slam(p, WORTH.slap[this.level('slap')]);
+    this.hand.slam(p, WORTH.slap[this.level('slap')] * Math.sqrt(TIRED.size[Math.min(TIRED.size.length - 1, Math.floor(this.tired + 0.01))]));
     this.slams.push({ x: p.x, z: p.z, t: SLAM_FALL });
   }
 
@@ -730,18 +931,27 @@ export class Game {
       this.fx.hit(0.5);
       return;
     }
-    const y = groundY(x, z), wide = WORTH.slap[this.level('slap')], kill = SLAM.kill * wide, push = SLAM.push * (1 + (wide - 1) * 0.6);
-    let hits = 0;
+    const y = groundY(x, z), weak = TIRED.size[Math.min(TIRED.size.length - 1, Math.floor(this.tired + 0.01))], wide = WORTH.slap[this.level('slap')] * weak, kill = SLAM.kill * wide, push = Math.max(kill + 0.3, SLAM.push * (1 + (WORTH.slap[this.level('slap')] - 1) * 0.6) * weak);
+    // Lessons and the playground never tire.
+    if (this.mode === 'night') this.tired = Math.min(TIRED.size.length, this.tired + 1);
+    if (weak < 0.8) { this.onPopup?.('TIRED PALM! Grab someone', new THREE.Vector3(x, 1.6, z), 'info'); this.onNews?.({ type: 'tired' }); }
+    let hits = 0, bomb: Creature | null = null;
     for (const c of [...this.creatures]) {
       if (!c.onFeet) continue;
+      c.by = 'slap';
       const dx = c.pos.x - x, dz = c.pos.z - z, d = Math.hypot(dx, dz);
       if (d < kill + (c.stats.scale - 1) * 0.5) {
         hits += c.enemy ? 1 : 0;
         if (!c.enemy) { c.set('flat'); this.popup('Ouch!', c, 'info'); continue; }
+        if (c.kind === 'bomb') { bomb = c; continue; }
+        if (c.kind === 'crystal') { this.shatter(c); continue; }
+        if (c.kind === 'jelly') { this.split(c, x, z, true); continue; }
+        // Rubber: flat for a second, then it pops back.
+        if (c.kind === 'mini') { c.set('flat'); c.hint = 4; this.sound.squish(0.5); if (Math.random() < 0.5) this.popup('BOING!', c, 'info'); continue; }
         c.hp -= 1;
         if (c.hp <= 0) this.squash(c);
         else { c.set('stun'); this.popup('Tough one!', c, 'info'); }
-      } else if (d < push) {
+      } else if (d < push && c.kind !== 'crystal') {
         const k = 1 - (d - kill) / (push - kill), v = (4 + 7 * k) / c.stats.weight;
         c.byPlayer = true;
         c.from = { x: c.pos.x, z: c.pos.z };
@@ -749,6 +959,7 @@ export class Game {
         this.launch(c, (dx / d) * v, (5 + 3 * k) / c.stats.weight, (dz / d) * v);
       }
     }
+    if (bomb) this.ouch(bomb);
     if (this.level('frost')) this.chill(x, z, push);
     this.fx.ring(x, y + 0.08, z, push, 0xfff2cf, 0.42);
     this.fx.ring(x, y + 0.07, z, kill * 1.2, 0xffffff, 0.3);
@@ -778,6 +989,7 @@ export class Game {
     const count = WORTH.storm[this.level('storm')];
     if (!count) return;
     const near = this.creatures.filter((c) => c.enemy && c.onFeet && Math.hypot(c.pos.x, c.pos.z) < SHORE).map((c) => ({ c, d: Math.hypot(c.pos.x - x, c.pos.z - z) })).sort((a, b) => a.d - b.d).slice(0, count);
+    if (near.length > 2) this.onNews?.({ type: 'moment', value: 14 + near.length * 5, title: 'THUNDER!', delay: 0.36 });
     // One after another, a moment later than the flash of the meteor itself.
     near.forEach(({ c }, i) => this.zaps.push({ t: 0.16 + i * 0.055, x, z, c }));
   }
@@ -793,29 +1005,40 @@ export class Game {
       this.fx.flare(at.x, at.y, at.z, 0.32, 0x3f78d0, 0.2);
       this.fx.burst(at.x, at.y, at.z, 7, [0xbfe0ff, 0x7fb4ff], { speed: 7, up: 5, size: 0.07, life: 0.4, g: 12, glow: true });
       this.sound.zap();
-      c.hp -= 1;
-      if (c.hp <= 0) this.poof(c, 'ZAP!'); else c.set('stun');
+      c.by = 'shield';
+      this.hurt(c, 'ZAP!', q.x, q.z);
     }
+  }
+
+  /** One hit from lightning or an explosion, whatever it is made of. */
+  private hurt(c: Creature, text: string, x: number, z: number) {
+    if (c.kind === 'crystal') { this.shatter(c); return; }
+    if (c.kind === 'jelly') { this.split(c, x, z, false); return; }
+    if (c.kind === 'bomb') { this.blast(c.pos.x, c.pos.z, 1.6, 0.6); this.poof(c, text); return; }
+    c.hp -= 1;
+    if (c.hp <= 0) this.poof(c, text); else c.set('stun');
   }
 
   /** Fireball throw: the thrown enemy blows up and takes the others with it. */
   private explode(c: Creature) {
-    const l = this.level('boom'), r = WORTH.boom[l], { x, z } = c.pos, y = Math.max(0, c.pos.y), k = Math.min(1, 0.55 + l * 0.15);
+    const l = this.level('boom'), real = c.kind === 'bomb', r = Math.max(WORTH.boom[l], real ? BOMB.radius + l * 0.4 : 0), { x, z } = c.pos, y = Math.max(0, c.pos.y), k = real ? 1 : Math.min(1, 0.55 + l * 0.15);
     c.hot = false;
-    this.fx.flare(x, y + 0.6, z, r * 0.62, 0xffa030, 0.28);
-    this.fx.ring(x, groundY(x, z) + 0.1, z, r, 0xffb050, 0.35);
-    this.fx.burst(x, y + 0.5, z, 26 + l * 8, [0xfff2b0, 0xffb347, 0xff6a1f], { speed: 5 + r * 2, up: 7, size: 0.17, life: 0.6, g: 13, glow: true });
-    this.fx.burst(x, y + 0.3, z, 7, [0x3a2f33, 0x5b4a48], { speed: 5, up: 7, size: 0.16, life: 0.8, g: 18 });
-    this.fx.hit(0.4 * k, 35);
-    this.sound.boom(k);
+    let hits = 0;
+    this.blast(x, z, r, k + (y > 1 ? 0.1 : 0));
     for (const o of [...this.creatures]) {
       if (o === c || !o.enemy || !o.onFeet) continue;
       const dx = o.pos.x - x, dz = o.pos.z - z, d = Math.hypot(dx, dz) || 0.1;
       if (d > r + (o.stats.scale - 1) * 0.5) continue;
-      o.hp -= 1;
-      if (o.hp <= 0) this.poof(o, 'BOOM!'); else this.throwAway(o, dx / d, dz / d, 7, 6);
+      hits++;
+      o.by = c.by;
+      if (o.kind === 'brute' && o.hp > 1) { o.hp -= 1; this.throwAway(o, dx / d, dz / d, 7, 6); } else this.hurt(o, 'BOOM!', x, z);
     }
-    this.poof(c, 'BOOM!');
+    if (real) {
+      if (hits > 1) this.onPopup?.(`KABOOM! ${hits}`, new THREE.Vector3(x, 2.8, z), hits > 4 ? 'epic' : 'big');
+      if (hits > 2) this.onNews?.({ type: 'moment', value: 10 + hits * 5, title: `KABOOM! ${hits}`, delay: 0.1 });
+      this.beaten('bomb');
+    }
+    this.poof(c, real ? 'KABOOM!' : 'BOOM!');
   }
 
   private squash(c: Creature) {
@@ -826,7 +1049,25 @@ export class Game {
     this.onNews?.({ type: 'squash', enemy: true });
   }
 
+  /** Three different gestures shortly after each other pay a bonus: variety beats repetition. */
+  private variety(by: string) {
+    if (!by) return;
+    const now = this.clockReal;
+    this.lately = this.lately.filter((o) => now - o.t < 8 && o.by !== by);
+    this.lately.push({ by, t: now });
+    if (this.lately.length < 3 || now < this.mixReady) return;
+    this.mixReady = now + 9;
+    this.lately = [];
+    this.tally.score += 150;
+    this.sound.power();
+    this.fx.ring(this.grip.x, 0.15, this.grip.z, 6, 0xffd94a, 0.7);
+    this.onPopup?.('DIVINE MIX! +150', new THREE.Vector3(this.grip.x, 2.4, this.grip.z), 'epic');
+    this.onNews?.({ type: 'mix' });
+    this.onNews?.({ type: 'moment', value: 30, title: 'DIVINE MIX!', delay: 0.2 });
+  }
+
   private reward(c: Creature, text: string, extra = 0) {
+    this.variety(c.by);
     this.combo++;
     this.comboUntil = this.time + 1.4;
     this.tally.bestCombo = Math.max(this.tally.bestCombo, this.combo);
@@ -836,6 +1077,7 @@ export class Game {
     else {
       this.sound.combo(this.combo);
       this.popup(['DOUBLE!', 'TRIPLE!', 'QUADRUPLE!', 'GODLIKE!'][Math.min(3, this.combo - 2)], c, 'big', 1.1);
+      if (this.combo > 2) this.onNews?.({ type: 'moment', value: Math.min(45, this.combo * 4), title: this.combo > 4 ? `GODLIKE! ${this.combo}` : 'TRIPLE!', delay: 0.06 });
     }
   }
 
@@ -887,6 +1129,7 @@ export class Game {
     this.fx.dust(p.x, p.z, Math.max(0.1, p.y - 0.4), 4 + Math.round(k * 10), 0.6 + k);
     if (k > 0.45) this.fx.hit(k * 0.5, k > 0.75 ? 40 : 0);
     for (const h of this.world.houses) if (h.hp > 0 && Math.hypot(p.x - h.x, p.z - h.z) < h.r + 0.7) { h.shake = Math.max(h.shake, k); if (k > 0.4) this.sound.bonk(); }
+    if (c.soft) { this.sound.squish(0.35); return; }
     if (c.enemy && power > 13) {
       c.hp -= 1;
       if (c.hp <= 0) this.poof(c, 'WHAM!');
@@ -910,6 +1153,13 @@ export class Game {
       if (o === c || !o.onFeet || c.touched.has(o.id)) continue;
       const reach = 0.5 * (c.stats.scale + o.stats.scale);
       if (Math.hypot(o.pos.x - p.x, o.pos.z - p.z) > reach || Math.abs(o.pos.y + o.height / 2 - p.y) > o.height * 0.5 + 0.4) continue;
+      if (o.kind === 'crystal' && !c.hot) {
+        // Bounces off the hard shell.
+        c.touched.add(o.id);
+        c.body?.setLinvel({ x: -v.x * 0.35, y: 5, z: -v.z * 0.35 }, true);
+        this.refuse(o);
+        return;
+      }
       if (c.hot && o.enemy) { c.pos.set(p.x, p.y - 0.4, p.z); this.explode(c); return; }
       c.touched.add(o.id); o.touched.clear(); o.touched.add(c.id);
       o.byPlayer = true; o.chain = c.chain + 1; o.from = { x: o.pos.x, z: o.pos.z };
@@ -939,7 +1189,8 @@ export class Game {
       c.set('drown');
       this.tally.splashed++;
       if (c.byPlayer) this.tally.longest = Math.max(this.tally.longest, far);
-      this.reward(c, far >= 12 ? `SPLASH! ${far} m` : 'SPLASH!', Math.floor(far / 5));
+      this.reward(c, c.kind === 'bomb' ? 'FIZZ...' : far >= 12 ? `SPLASH! ${far} m` : 'SPLASH!', Math.floor(far / 5));
+      if (c.byPlayer && (c.soft || special(c.kind))) this.beaten(c.soft ? 'jelly' : c.kind as SpecialKind);
     } else {
       c.set('swim');
       this.popup('Blub!', c, 'info');
@@ -991,6 +1242,19 @@ export class Game {
     return best;
   }
 
+  /** Sparks on the fuse. In the fingers it burns down, so a bomb cannot be carried around forever. */
+  private burnFuse(c: Creature, dt: number) {
+    const tip = c.height * 1.32, rush = c.state === 'held' ? c.fuse / BOMB.fuse : c.state === 'attack' ? 1 : 0;
+    if (Math.random() < dt * (26 + rush * 60)) this.fx.burst(c.pos.x + 0.1, c.pos.y + tip, c.pos.z, 1, [0xfff2b0, 0xffa030], { speed: 1.4, up: 2.4, size: 0.09 + rush * 0.05, life: 0.35, g: 5, glow: true });
+    if (rush > 0.45) c.wobble = Math.max(c.wobble, rush * 0.6);
+    if (c.state !== 'held') return;
+    c.fuse += dt;
+    if (c.fuse < BOMB.fuse) return;
+    this.held = this.held.filter((o) => o !== c);
+    this.world.scene.add(c.group);
+    this.ouch(c);
+  }
+
   private live(c: Creature, dt: number) {
     c.age += dt;
     const passive = this.mode === 'practice';
@@ -1001,6 +1265,8 @@ export class Game {
       if (c.frozen > 0) return;
       this.fx.burst(c.pos.x, 0.6, c.pos.z, 9, [0xffffff, 0xbdf0ff], { speed: 3, up: 3, size: 0.1, life: 0.5 });
     }
+    c.hint = Math.max(0, c.hint - dt);
+    if (c.kind === 'bomb') { this.burnFuse(c, dt); if (!this.creatures.includes(c)) return; }
     if (c.hot && c.state === 'fly' && Math.random() < dt * 45) this.fx.burst(c.pos.x, c.pos.y + 0.5, c.pos.z, 1, [0xffb347, 0xff6a1f], { speed: 1, up: 1.2, size: 0.17, life: 0.4, g: -2, glow: true });
     switch (c.state) {
       case 'emerge':
@@ -1043,6 +1309,13 @@ export class Game {
         if (!h || h.hp <= 0 || this.mode === 'over') { c.set('walk'); break; }
         c.group.rotation.y = c.heading = Math.atan2(h.x - c.pos.x, h.z - c.pos.z);
         c.timer -= dt;
+        if (c.kind === 'bomb') {
+          if (c.age < BOMB.atHouse) break;
+          this.hurtHouse(h, c.stats.hit * (this.mode === 'night' ? Math.min(2, nightHit(this.nightNumber)) : 1));
+          this.blast(c.pos.x, c.pos.z, BOMB.radius, 1);
+          this.remove(c);
+          return;
+        }
         if (c.timer <= 0) { c.timer += 0.89; this.hurtHouse(h, c.stats.hit * (this.mode === 'night' ? nightHit(this.nightNumber) : 1)); }
         break;
       }
@@ -1083,7 +1356,9 @@ export class Game {
         if (c.age > 1.4) { c.set('walk'); if (!c.enemy) this.wander(c); }
         break;
       case 'flat':
-        if (c.enemy) {
+        if (c.kind === 'mini') {
+          if (c.age > 0.7) { c.byPlayer = false; this.launch(c, 0, 5.5, 0); this.sound.squish(0.4); }
+        } else if (c.enemy) {
           if (c.age > 1.1) c.pos.y -= dt * 0.25;
           if (c.age > 1.6) { this.remove(c); return; }
         } else if (c.age > 1) {
@@ -1116,7 +1391,8 @@ export class Game {
         break;
       }
       case 'guard': {
-        const foe = this.creatures.filter((o) => o.enemy && ['walk', 'attack'].includes(o.state) && Math.hypot(o.pos.x, o.pos.z) < SHORE)
+        // Rocks do nothing to the special ones: those are left to the hand.
+        const foe = this.creatures.filter((o) => o.enemy && !special(o.kind) && o.kind !== 'bare' && ['walk', 'attack'].includes(o.state) && Math.hypot(o.pos.x, o.pos.z) < SHORE)
           .map((o) => ({ o, d: Math.hypot(o.pos.x - c.pos.x, o.pos.z - c.pos.z) })).sort((a, b) => a.d - b.d)[0];
         c.timer -= dt;
         if (foe && (!passive || this.roam)) {
