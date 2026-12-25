@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Рука бога (Hand of God) - onepager</title>
+    <meta property="og:title" content="Рука бога (Hand of God)" />
+    <meta property="og:description" content="Твоя настоящая рука - рука бога над крошечной деревней. Игра в браузере с обычной веб-камерой." />
+    <meta property="og:image" content="https://lemilli.github.io/hand-of-god/cover.jpg" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🖐️</text></svg>" />
+    <style>
+      :root { --ink: #1d2340; --paper: #fff8ea; --gold: #ffcf4a; --sea: #1a86a6; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #16204e; color: var(--ink); font: 16px/1.45 ui-rounded, "SF Pro Rounded", "Nunito", "Trebuchet MS", system-ui, sans-serif; }
+      main { max-width: 1060px; margin: 28px auto; padding: 34px 40px 26px; background: var(--paper); border-radius: 26px; }
+      h1 { margin: 0; font-size: 50px; line-height: 1; letter-spacing: -.02em; } h1 small { font-size: 20px; font-weight: 700; opacity: .55; letter-spacing: 0; margin-left: 10px; }
+      h2 { margin: 0 0 6px; font-size: 19px; } p { margin: 0 0 10px; } ul { margin: 0; padding-left: 18px; } li { margin-bottom: 5px; }
+      .lead { font-size: 21px; line-height: 1.35; margin: 10px 0 20px; }
+      .top { display: grid; grid-template-columns: 1.15fr 1fr; gap: 28px; align-items: start; } .two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 28px; margin-top: 22px; }
+      video { width: 100%; display: block; border-radius: 18px; background: #16204e; aspect-ratio: 4 / 3; } .note { font-size: 13px; opacity: .65; margin: 6px 2px 0; }
+      .play { display: inline-block; background: var(--gold); color: var(--ink); font-weight: 900; font-size: 20px; text-decoration: none; padding: 13px 24px; border-radius: 15px; box-shadow: 0 5px 0 rgba(20, 24, 50, .25); margin: 4px 0 16px; }
+      table { width: 100%; border-collapse: collapse; } td { padding: 5px 0; vertical-align: top; border-bottom: 1px solid rgba(29, 35, 64, .12); } td:first-child { font-weight: 800; white-space: nowrap; padding-right: 14px; }
+      .facts { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 0; } .facts span { background: rgba(26, 134, 166, .13); border-radius: 12px; padding: 7px 12px; font-size: 14px; font-weight: 700; }
+      a { color: #0f6f8c; } footer { margin-top: 20px; font-size: 14px; opacity: .75; }
+      @media (max-width: 760px) { main { margin: 0; border-radius: 0; padding: 24px 18px; } .top, .two { grid-template-columns: 1fr; } h1 { font-size: 40px; } h1 small { display: block; margin: 6px 0 0; } }
+      @media print { body { background: none; font-size: 11.5px; } main { margin: 0; padding: 0; max-width: none; } .lead { font-size: 15px; } .top { grid-template-columns: .62fr 1fr; } .two { margin-top: 12px; gap: 10px 22px; } h1 { font-size: 34px; } h2 { font-size: 14px; } .play { font-size: 14px; padding: 8px 16px; margin-bottom: 8px; } td { padding: 3px 0; } .facts { margin-top: 10px; } footer { margin-top: 8px; font-size: 11px; } @page { size: A4; margin: 11mm; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Рука бога<small>Hand of God</small></h1>
+      <p class="lead">Твоя настоящая рука появляется гигантской над крошечной деревней. Хватай, швыряй и шлёпай чертят, пока не взойдёт солнце.</p>
+      <div class="top">
+        <div>
+          <video autoplay muted loop playsinline poster="https://cdn.jsdelivr.net/gh/Lemilli/hand-of-god@main/public/media/giant.jpg">
+            <source src="https://cdn.jsdelivr.net/gh/Lemilli/hand-of-god@main/public/media/gameplay.mp4" type="video/mp4" />
+            <source src="../media/gameplay.mp4" type="video/mp4" />
+          </video>
+          <p class="note">Настоящая игра и настоящее распознавание. Вместо живой руки перед камерой нарисованная.</p>
+        </div>
+        <div>
+          <a class="play" href="https://lemilli.github.io/hand-of-god/">▶ Играть в браузере</a>
+          <h2>О чём игра</h2>
+          <p>Ночью из моря на остров лезут чертята, а с неба падают метеоры. До рассвета нужно спасти пять домов. Обычная веб-камера видит руку игрока, и та становится рукой бога. Без камеры всё то же делается мышью или пальцем.</p>
+          <h2>Идея</h2>
+          <p>Проблем много, а рука одна. Весь интерес в выборе: что сделать ею прямо сейчас и каким движением.</p>
+        </div>
+      </div>
+      <div class="two">
+        <section>
+          <h2>Что делает игрок</h2>
+          <table>
+            <tr><td>Щипок</td><td>Берёт жителя и ставит на башню, хватает врага и бросает в море</td></tr>
+            <tr><td>Кулак</td><td>Сгребает целую толпу</td></tr>
+            <tr><td>Шлепок</td><td>Давит врагов и разбивает панцири</td></tr>
+            <tr><td>Ладонь</td><td>Закрывает деревню от метеора</td></tr>
+            <tr><td>Две руки</td><td>Выталкивают гигантский метеор обратно в космос</td></tr>
+          </table>
+          <p style="margin-top: 10px">Ночь длится 2,5 минуты. На рассвете игрок рукой выбирает одну из трёх сил, и следующая ночь труднее.</p>
+        </section>
+        <section>
+          <h2>Чем выделяется</h2>
+          <ul>
+            <li><b>Играешь живой рукой, без шлема и контроллеров.</b> Нужны только ссылка и веб-камера.</li>
+            <li><b>Каждому врагу свой жест.</b> Бомбу берут щипком, кристалл разбивают шлепком, желе хватают всей рукой. Повторять одно движение невыгодно.</li>
+            <li><b>В кадре живая рука игрока.</b> Каждый ролик личный и понятен без слов. После ночи игра сама даёт фото лучшего момента.</li>
+          </ul>
+          <h2 style="margin-top: 14px">Почему хочется ещё</h2>
+          <p>Броски и взрывы приятны сами по себе. Десять сил складываются по-разному, и каждая ночь труднее прошлой.</p>
+        </section>
+        <section>
+          <h2>Коммерческий потенциал</h2>
+          <ul>
+            <li><b>Браузер бесплатно:</b> первые ночи служат демо, попробовать можно сразу по ссылке.</li>
+            <li><b>Полная версия в Steam,</b> одна покупка без рекламы. Цену (5&nbsp;-&nbsp;8&nbsp;долларов) проверю на закрытом тесте.</li>
+            <li><b>Канал - короткие видео.</b> Камера даёт повод попробовать, а оборона с развитием держит и тех, кто играет мышью.</li>
+          </ul>
+        </section>
+        <section>
+          <h2>Полная версия за 6 месяцев</h2>
+          <table>
+            <tr><td>1</td><td>Тест на 20-30 игроках, правка жестов и обучения</td></tr>
+            <tr><td>2</td><td>Второй остров, 4 врага, боссы, финал</td></tr>
+            <tr><td>3</td><td>Рост деревни между ночами, выбор сложности</td></tr>
+            <tr><td>4</td><td>Третий остров, видео лучшего момента, телефон как камера</td></tr>
+            <tr><td>5</td><td>Сборка для Steam, закрытый тест на 100 человек, музыка</td></tr>
+            <tr><td>6</td><td>Правки, демо, выпуск</td></tr>
+          </table>
+        </section>
+      </div>
+      <div class="facts"><span>Прототип: от 30 минут</span><span>3 врага под свой жест</span><span>10 сил</span><span>Камера, мышь или палец</span><span>Видео не покидает устройство</span></div>
+      <footer>Сделал один человек с помощью ИИ (Claude Code). TypeScript, three.js, Rapier, MediaPipe. Код: <a href="https://github.com/Lemilli/hand-of-god">github.com/Lemilli/hand-of-god</a></footer>
+    </main>
+  </body>
+</html>
