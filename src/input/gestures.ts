@@ -1,5 +1,5 @@
 import { clamp, type HandFrame, lerp } from './landmarks.ts';
-import { atEdge, type HandMetrics, measureHand } from './metrics.ts';
+import { atEdge, gapOf, type HandMetrics, measureHand } from './metrics.ts';
 import { OneEuro } from './oneEuro.ts';
 
 export type Gesture = 'none' | 'open' | 'relaxed' | 'pinch' | 'fist';
@@ -293,7 +293,7 @@ export class HandEngine {
       const finger = m.gaps[1].flat + m.gaps[1].deep < (m.gaps[0].flat + m.gaps[0].deep) * 0.8 ? 1 : 0;
       const { flat, deep } = m.gaps[finger];
       this.grip = { finger, flat, deep, flat0: flat, deep0: deep };
-      this.shut = 0.5 * (flat + deep);
+      this.shut = gapOf({ flat, deep });
       this.partedAt = 0;
       this.pendingSince = {};
       this.emit('pinchStart');
@@ -319,7 +319,7 @@ export class HandEngine {
     }
     const rise = Math.max(now.flat - Math.max(g.flat, TIMING.touching), now.deep - Math.max(g.deep, TIMING.touching) - TIMING.deepSlack);
     // The grip itself follows the lowest values, this is the average one.
-    if (rise < this.thresholds.release) this.shut += (0.5 * (now.flat + now.deep) - this.shut) * 0.25;
+    if (rise < this.thresholds.release) this.shut += (gapOf(now) - this.shut) * 0.25;
     return rise;
   }
 

@@ -76,8 +76,8 @@ describe('calibration', () => {
   it('never produces unusable thresholds', () => {
     for (const [o, c, f] of [[1, 0.2, 1], [0.3, 0.29, 0.1], [2, 0.9, 0.5], [0, 1, 0]]) {
       const t = personalThresholds(o, c, f);
-      expect(t.pinchStart).toBeGreaterThanOrEqual(0.28);
-      expect(t.pinchStart).toBeLessThanOrEqual(0.42);
+      expect(t.pinchStart).toBeGreaterThanOrEqual(0.31);
+      expect(t.pinchStart).toBeLessThanOrEqual(0.4);
       expect(t.fistStart).toBeGreaterThanOrEqual(0.48);
       expect(t.fistStart).toBeLessThanOrEqual(0.58);
       // The next pinch needs a real closing, so release never has to be above start.

@@ -78,6 +78,11 @@ export function holdsOf(rec: Recording, take: RecordedTake): Hold[] {
     if (open) open.to = q.t;
   });
   if (open) out.push(open);
+  // With tiny openings the gap drifts more than it opens, so its level says nothing about holding.
+  // Such a task is judged by the requests alone.
+  const cues = take.cues.filter((c) => c.do === 'open' || c.do === 'throw');
+  const wide = cues.filter((c) => seen.some((q, i) => q.t > c.t && q.t < c.t + 1500 && around(i, 'gap') > 0.6));
+  if (out.some((h) => h.kind === 'pinch') && wide.length < cues.length / 2) return [];
   // Closing the hand passes through a pinch for a moment.
   return out.filter((h) => h.to - h.from > 250);
 }

@@ -46,7 +46,8 @@ export function personalThresholds(openGap: number, closedGap: number, fistPeak:
   const span = Math.max(0.25, openGap - closedGap);
   return {
     ...d,
-    pinchStart: clamp(closedGap + span * 0.22, 0.28, 0.42),
+    // Real recordings work equally well from 0.31 to 0.38 and get worse outside.
+    pinchStart: clamp(closedGap + span * 0.22, 0.32, 0.39),
     fistStart: clamp(fistPeak * 0.7, 0.48, d.fistStart),
   };
 }

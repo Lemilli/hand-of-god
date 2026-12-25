@@ -24,6 +24,14 @@ export interface HandMetrics {
 
 const FINGERS = [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]] as const;
 
+/**
+ * One number for the gap between two fingertips. On real hands the picture is right and the 3D depth
+ * wanders, so depth only helps a little. It has one job left: tips that merely overlap on screen are
+ * far apart in depth, and that is not a pinch.
+ */
+export const gapOf = (g: { flat: number; deep: number }) =>
+  Math.max(0.85 * g.flat + 0.15 * g.deep, g.deep > 0.8 ? 0.7 * g.deep : 0);
+
 export function measureHand(f: HandFrame): HandMetrics {
   const { lm, world, aspect } = f;
   const d2 = (a: Pt, b: Pt) => Math.hypot((a.x - b.x) * aspect, a.y - b.y);
@@ -31,11 +39,10 @@ export function measureHand(f: HandFrame): HandMetrics {
   const size = Math.max(d2(lm[0], lm[9]), d2(lm[5], lm[17]) * 1.4, 1e-4);
   const worldPalm = Math.max(dist3(world[0], world[9]), dist3(world[5], world[17]) * 1.2, 1e-4);
 
-  // Half from the image (precise), half from 3D (knows when tips only overlap on screen).
   const gaps = [INDEX_TIP, MIDDLE_TIP].map((tip) => ({
     flat: d2(lm[THUMB_TIP], lm[tip]) / size, deep: dist3(world[THUMB_TIP], world[tip]) / worldPalm,
   }));
-  const mixed = gaps.map((g) => 0.5 * g.flat + 0.5 * g.deep);
+  const mixed = gaps.map(gapOf);
   const pinchGap = Math.min(mixed[0], mixed[1] * 1.08);
 
   let bend = 0;
