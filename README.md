@@ -1,8 +1,14 @@
 # Hand of God
 
-A browser 3D game where your real hand becomes the giant hand of a god. The webcam sees your hand, and it appears over a tiny island. Pinch to grab one, close the whole hand to grab everyone in the circle, open to throw, slap with an open palm to smash.
+**Play now: https://lemilli.github.io/hand-of-god/** (no sign-up, no download)
 
-This is an early playable version: one tutorial and numbered nights of 2.5 minutes, each harder than the last. It exists to answer two questions. Is hand recognition reliable enough? Is grabbing and throwing fun?
+![A tiny glowing island at night with a giant hand above it](public/cover.jpg)
+
+A browser 3D game where your real hand becomes the giant hand of a god. The webcam sees your hand, and it appears over a tiny island. Pinch to grab one, close the whole hand to grab everyone in the circle, open to throw, slap with an open palm to smash. No camera? A mouse or a finger works too.
+
+A short tutorial, then numbered nights of 2.5 minutes, each harder than the last. Three kinds of enemies that need one exact gesture, meteors, a giant meteor for two hands, and ten powers to pick between the nights. Twelve nights take about half an hour.
+
+Best with a computer, a webcam and Chrome. The camera picture never leaves your device.
 
 ## Run it
 
@@ -16,7 +22,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173. No account, no server, no internet needed after install.
+Open http://localhost:5173. No account, no server, no internet needed after install. Every push to `main` publishes the game through GitHub Pages, see `.github/workflows/pages.yml`.
 
 ### On a phone
 
@@ -76,7 +82,7 @@ Keys: `D` debug panel, `P` pause, `S` sound, `R` restart the night, `C` calibrat
 
 ## Recording gestures
 
-In the Playground with a camera, "Record my gestures" is a guided test at your own pace, 9 short tasks. Each one waits for Start and a drawn hand shows the movement: pinch, throw, grab all, slap, carry, and moving with no gesture at all. At the end it shows how many gestures were understood and how many happened by mistake.
+Only when the game runs on your own computer. In the Playground with a camera, "Record my gestures" is a guided test at your own pace, 9 short tasks. Each one waits for Start and a drawn hand shows the movement: pinch, throw, grab all, slap, carry, and moving with no gesture at all. At the end it shows how many gestures were understood and how many happened by mistake.
 
 It saves only 21 points per camera frame into `recordings/`, with no picture. The file is saved after every task, so "Stop" or a closed tab keeps what is already done. The folder is ignored by git. After any change to the gesture code,
 
@@ -121,3 +127,7 @@ runs type checking, tests and the build.
 While the dev server runs, `/?fake` replaces the webcam with a drawn hand, and `/bench.html` measures speed and accuracy on that hand. These check the code path, not real hands.
 
 Ideas for later are in [docs/ideas.md](docs/ideas.md).
+
+## Made with
+
+[three.js](https://threejs.org) (MIT), [Rapier](https://rapier.rs) (Apache-2.0), [MediaPipe Tasks Vision](https://www.npmjs.com/package/@mediapipe/tasks-vision) (Apache-2.0) with Google's [Hand Landmarker model](https://huggingface.co/litert-community/MediaPipe-HandLandmarker-Full) (Apache-2.0). All 3D models, effects and sounds are made in code. Built by one person with the help of AI (Claude Code).

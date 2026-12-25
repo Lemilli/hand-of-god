@@ -58,7 +58,9 @@ export class Playground {
       rows.append(row);
     }
     this.trials();
-    $('playReset').hidden = $('playRecord').hidden = !camera;
+    $('playReset').hidden = !camera;
+    // Recording is for tuning the code, it has no use on the published page.
+    $('playRecord').hidden = !camera || !import.meta.env.DEV;
     $('playMeteor').onclick = () => this.drop('small');
     $('playGiant').onclick = () => this.drop('giant');
     $('playReset').onclick = () => {

@@ -151,7 +151,8 @@ export class Recorder {
  */
 export async function saveRecording(rec: Recording, last: boolean): Promise<string | null> {
   const body = JSON.stringify(rec);
-  try {
+  // Only the game's own local server takes recordings. A published page sends nothing anywhere.
+  if (import.meta.env.DEV) try {
     const r = await fetch('/__recordings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     if (r.ok) return ((await r.json()) as { file: string }).file;
   } catch { /* no dev server */ }
@@ -161,5 +162,5 @@ export async function saveRecording(rec: Recording, last: boolean): Promise<stri
   a.download = 'hand-recording.json';
   a.click();
   URL.revokeObjectURL(a.href);
-  return 'your downloads as hand-recording.json. The local server did not answer';
+  return 'your downloads as hand-recording.json. No local server is running';
 }
