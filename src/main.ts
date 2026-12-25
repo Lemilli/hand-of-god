@@ -17,6 +17,7 @@ import { Recorder, saveRecording } from './ui/recorder.ts';
 import { clean, offer, owed, type PowerInfo, type Powers } from './game/powers.ts';
 import { type Result, showChoice, showMine } from './ui/choose.ts';
 import { showFight } from './ui/fight.ts';
+import { drawLessonHand } from './ui/lessonHand.ts';
 import { drawMeet, endMeet, showMeet } from './ui/meet.ts';
 import { Photo } from './ui/photo.ts';
 import { HandPicker } from './ui/picker.ts';
@@ -186,8 +187,11 @@ function startLesson() {
     if (!s) return;
     box.classList.remove('done');
     $('lessonIcon').textContent = s.icon;
+    // With a camera the gesture is shown, not only described.
+    $('lessonIcon').hidden = input === 'camera';
+    $('lessonHand').hidden = input !== 'camera';
     $('lessonTitle').textContent = s.title[input];
-    $('lessonText').textContent = s.text[input];
+    $('lessonText').textContent = (input === 'camera' && touchDevice && s.phone) || s.text[input];
   };
   lesson.onStep = show;
   lesson.onPraise = () => { box.classList.add('done'); $('lessonTitle').textContent = ['Yes!', 'Nice!', 'Divine!'][Math.floor(Math.random() * 3)]; };
@@ -330,7 +334,7 @@ game.onNews = (n) => {
   if (n.type === 'meteor' && scene !== 'lesson') {
     if (!n.giant) banner('Meteor!', input === 'camera' ? 'Open your palm under it' : 'Hold on the red circle');
     // With a camera the big sign about both hands says it all, and it stays.
-    else if (!game.meteors.needTwo) banner('GIANT METEOR!', 'Press on the red circle and hold');
+    else if (input !== 'camera') banner('GIANT METEOR!', 'Press on the red circle and hold');
   }
   if (n.type === 'moment' && scene === 'night') photo.want(n.value, n.title, n.delay);
   if (n.type === 'meet') showMeet(n.kind, input);
@@ -556,9 +560,11 @@ function step(dt: number, now: number) {
   engine.blades = scene === 'play';
   // A giant is worth the price of looking for the second hand. Both stay to enjoy the launch.
   if (game.meteors.giant) giantAt = now;
-  tracker.two = input === 'camera' && now - giantAt < 1800;
+  tracker.two = game.meteors.needTwo && now - giantAt < 1800;
   // Where the second hand cannot be seen at all, nobody is asked for it.
-  game.meteors.needTwo = input === 'camera' && tracker.stats.twoHands;
+  // On a phone one hand is busy holding it, so one hand is enough there.
+  game.meteors.needTwo = input === 'camera' && tracker.stats.twoHands && !touchDevice;
+  game.meteors.oneHand = input === 'camera' && !game.meteors.needTwo;
 
   if (!paused) {
     // Without a hand the world waits: losing the camera must not lose the round.
@@ -587,7 +593,7 @@ function step(dt: number, now: number) {
   $('hud').hidden = !(playing || scene === 'lesson' || scene === 'play');
   $('smash').hidden = !(input === 'touch' && (scene === 'night' || scene === 'lesson' || scene === 'play'));
   // The panel makes room for the fight.
-  $('play').hidden = scene !== 'play' || paused || (game.meteors.needTwo && !!game.meteors.giant);
+  $('play').hidden = scene !== 'play' || paused || (input === 'camera' && !!game.meteors.giant);
   $('rec').hidden = scene !== 'record' || !recorder;
   $('tools').hidden = scene === 'loading';
   $('btnPause').hidden = scene === 'menu' || scene === 'over' || scene === 'choose';
@@ -620,6 +626,7 @@ function step(dt: number, now: number) {
   updateHint(now, s);
   updateCalm(s);
   showFight(paused ? null : game.meteors, input === 'camera');
+  if (lesson?.step && input === 'camera') drawLessonHand($<HTMLCanvasElement>('lessonHand'), lesson.step.id, now);
   if (game.meeting) drawMeet(now); else if (scene !== 'night') endMeet(false);
   debug.show(now, () => report(s));
 }

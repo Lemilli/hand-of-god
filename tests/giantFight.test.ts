@@ -36,7 +36,8 @@ describe('giant fight', () => {
     expect(one.f.stage).toBe('won');
     expect(one.news).toContain('weak');
     expect(one.news).not.toContain('push');
-    expect(one.f.pushes).toBeGreaterThan(8);
+    // Six pushes and the last one: twice the work, not a punishment.
+    expect(one.f.pushes).toBe(7);
     expect(hold.f.stage).toBe('lost');
     expect(hold.t).toBeLessThan(10);
     expect(hold.t).toBeGreaterThan(6);

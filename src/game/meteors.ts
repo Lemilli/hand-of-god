@@ -53,6 +53,8 @@ export class Meteors {
   blaze = 0;
   /** With a camera the giant takes both hands. A mouse or a finger counts as both. */
   needTwo = false;
+  /** A camera player with one free hand: a phone is in the other one. */
+  oneHand = false;
   /** Which places at the giant have a palm: left, right. */
   taken = [false, false];
   private spots: HandSpots;
@@ -244,7 +246,8 @@ export class Meteors {
     const giant = this.giant, held = giant ? this.covering(giant, palms) : [];
     this.seat(giant, held);
     const alone = this.needTwo && !!giant && (giant.fight ? giant.fight.half : held.length < 2);
-    this.spots.update(real, this.needTwo && !!giant && (giant.state === 'fall' || alone), giant?.x ?? 0, giant?.z ?? 0, this.taken, this.taken[0] !== this.taken[1], camera);
+    if (this.oneHand) this.spots.update(real, giant?.state === 'fall', giant?.x ?? 0, giant?.z ?? 0, [false, held.length > 0], giant?.state === 'fall' && !held.length, camera, true);
+    else this.spots.update(real, this.needTwo && !!giant && (giant.state === 'fall' || alone), giant?.x ?? 0, giant?.z ?? 0, this.taken, this.taken[0] !== this.taken[1], camera);
     this.domes.forEach((d, i) => {
       const p = palms[i], under = p && giant && held.includes(p) ? giant : null;
       if (under) {

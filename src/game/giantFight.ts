@@ -5,7 +5,7 @@ export const FIGHT = {
   need: 3.4,
   plain: 0.7, charged: 0.55,
   /** With a camera the giant wants two hands. One hand moves it this much, so it is a hard way, not a wall. */
-  oneHand: 0.28, oneRelief: 0.08,
+  oneHand: 0.47, oneRelief: 0.1,
   /** The second hand may leave the picture for a moment, most of all in a push. */
   grace: 0.8,
   /** A push this soon after the giant lands on the shield counts double. */

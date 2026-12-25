@@ -297,7 +297,7 @@ export class HandSpots {
     });
   }
   /** @param taken left and right @param call the other hand is already there, only this one is missing */
-  update(dt: number, on: boolean, x: number, z: number, taken: boolean[], call: boolean, camera: THREE.Camera) {
+  update(dt: number, on: boolean, x: number, z: number, taken: boolean[], call: boolean, camera: THREE.Camera, single = false) {
     this.alpha += ((on ? 1 : 0) - this.alpha) * Math.min(1, dt * 8);
     this.spots.forEach((s, i) => {
       const u = s.u, wants = call && !taken[i];
@@ -307,8 +307,9 @@ export class HandSpots {
       u.call.value = s.call;
       // The real hand lies on top of a taken one, so only its edge has to stay.
       u.alpha.value = this.alpha * (1 - u.taken.value * 0.7);
-      s.mesh.visible = this.alpha > 0.02;
-      if (on) s.mesh.position.set(x + (i ? 1 : -1) * 3.1, 1.6, z + 1.5);
+      // On a phone one hand holds the phone, so there is one place, in the middle.
+      s.mesh.visible = this.alpha > 0.02 && !(single && i === 0);
+      if (on) s.mesh.position.set(x + (single ? 0 : (i ? 1 : -1) * 3.1), 1.6, z + 1.5);
       s.mesh.quaternion.copy(camera.quaternion);
       s.mesh.scale.setScalar(5 * (1 + s.call * (0.1 + 0.1 * Math.sin(u.time.value * 8))));
     });

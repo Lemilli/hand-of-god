@@ -6,12 +6,12 @@ import type { HandEngine, HandState } from '../input/gestures.ts';
 
 export type InputMode = 'camera' | 'mouse' | 'touch';
 
-interface Step { id: 'palm' | 'job' | 'throw' | 'bunch' | 'smash' | 'shield'; icon: string; title: Record<InputMode, string>; text: Record<InputMode, string> }
+interface Step { id: 'palm' | 'job' | 'throw' | 'bunch' | 'smash' | 'shield'; icon: string; title: Record<InputMode, string>; text: Record<InputMode, string>; /** Said on a phone with the camera instead. */ phone?: string }
 
 const same = (t: string) => ({ camera: t, mouse: t, touch: t });
 
 export const STEPS: Step[] = [
-  { id: 'palm', icon: '🖐️', title: same('Show one open hand'), text: same('Hold it still for a second. This sets size and distance.') },
+  { id: 'palm', icon: '🖐️', title: same('Show one open hand'), text: same('Hold it still for a second. This sets size and distance.'), phone: 'Hold the phone in one hand or lean it on something. Keep the other hand about 30 cm away.' },
   { id: 'job', icon: '🤏', title: { camera: 'Pinch a villager', mouse: 'Drag a villager', touch: 'Drag a villager' },
     text: { camera: 'Carry them to the tower and open your fingers.', mouse: 'Hold the button, carry them to the tower, let go.', touch: 'Hold your finger, carry them to the tower, let go.' } },
   { id: 'throw', icon: '🌊', title: { camera: 'Pinch the imp and fling it', mouse: 'Drag the imp and fling it', touch: 'Drag the imp and fling it' },
