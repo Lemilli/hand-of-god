@@ -2,44 +2,82 @@ import * as THREE from 'three';
 import type { Game } from '../game/game.ts';
 import type { GestureEvent, HandState } from '../input/gestures.ts';
 
-export interface Player { /** Seconds between actions. */ pause: number; /** Chance that an action fails. */ miss: number }
+export interface Player {
+  /** Seconds between actions. */
+  pause: number;
+  /** Chance that the gesture itself fails. */
+  miss: number;
+  /** Typical aiming error on the ground, in world units. A villager is 1 tall. */
+  aim: number;
+}
+
+/** From clumsy to skilled. The aiming error is a guess, not measured on people. */
+export const PLAYERS: Record<string, Player | null> = {
+  nobody: null,
+  clumsy: { pause: 2, miss: 0.2, aim: 1.2 },
+  slow: { pause: 1.4, miss: 0.12, aim: 0.9 },
+  average: { pause: 1, miss: 0.08, aim: 0.7 },
+  good: { pause: 0.7, miss: 0.05, aim: 0.5 },
+};
+
+const gauss = () => (Math.random() + Math.random() + Math.random() + Math.random() - 2) * 1.73;
 
 /** Plays one night much faster than real time, without drawing. Used to tune the difficulty. */
-export function simulateNight(game: Game, seed: number, p: Player | null) {
-  game.startNight(seed);
+export function simulateNight(game: Game, seed: number, p: Player | null, night = 1) {
+  game.startNight(seed, night);
   const dt = 1 / 60;
   const s: HandState = { present: true, gesture: 'open', x: 0.5, y: 0.5, vx: 0, vy: 0, metrics: null, frame: null, anchor: { x: 0, y: 0 }, lostFor: 0 };
-  const at = (c: { pos: THREE.Vector3; height: number }) => game.screenOf(new THREE.Vector3(c.pos.x, c.pos.y + c.height * 0.5, c.pos.z));
-  let wait = 2, carry = 0, dir = { x: 0, y: 0 }, minutes = 0;
-  while (game.mode === 'night' && minutes < 170) {
-    minutes += dt;
+  const point = (x: number, y: number, z: number) => game.screenOf(new THREE.Vector3(x, y, z));
+  let wait = 2, seconds = 0, tries = 0, hits = 0;
+  let plan: { to: { x: number; y: number }; from: { x: number; y: number }; t: number; type: 'pinch' | 'fist' | 'slap'; job?: { x: number; z: number } } | null = null;
+  let carry: { t: number; vx: number; vy: number; job?: { x: number; z: number }; from: { x: number; y: number } } | null = null;
+  const TRAVEL = 0.45;
+  while (game.mode === 'night' && seconds < 170) {
+    seconds += dt;
     const events: GestureEvent[] = [];
-    if (p) {
-      if (carry > 0) {
-        carry -= dt;
-        s.x += dir.x * dt; s.y += dir.y * dt;
-        if (carry <= 0) { events.push({ type: 'pinchEnd', x: s.x, y: s.y, vx: dir.x, vy: dir.y }); s.gesture = 'open'; wait = p.pause; }
-      } else if ((wait -= dt) <= 0) {
-        const foes = game.creatures.filter((c) => c.enemy && c.onFeet && Math.hypot(c.pos.x, c.pos.z) < 10.4);
-        const crowd = (c: (typeof foes)[0]) => foes.filter((o) => o.pos.distanceTo(c.pos) < 1.6).length;
-        const c = foes.sort((a, b) => crowd(b) - crowd(a) || Math.hypot(a.pos.x, a.pos.z) - Math.hypot(b.pos.x, b.pos.z))[0];
-        if (c) {
-          Object.assign(s, at(c));
-          if (Math.random() < p.miss) wait = p.pause * 0.7;
-          else if (crowd(c) > 1) { events.push({ type: 'slap', x: s.x, y: s.y, vx: 0, vy: 0 }); wait = p.pause; }
-          else {
-            events.push({ type: 'pinchStart', x: s.x, y: s.y, vx: 0, vy: 0 });
-            s.gesture = 'pinch';
-            const mid = game.screenOf(new THREE.Vector3()), d = Math.hypot(s.x - mid.x, s.y - mid.y) || 1;
-            // Not every throw is strong enough to reach the sea.
-            const v = 0.5 + Math.random() * 0.8;
-            dir = { x: ((s.x - mid.x) / d) * v, y: ((s.y - mid.y) / d) * v };
-            carry = 0.3;
-          }
+    if (p && carry) {
+      carry.t -= dt;
+      if (carry.job) {
+        const to = point(carry.job.x, 1.2, carry.job.z), k = 1 - Math.max(0, carry.t) / 0.5;
+        s.x = carry.from.x + (to.x - carry.from.x) * k; s.y = carry.from.y + (to.y - carry.from.y) * k;
+      } else { s.x += carry.vx * dt; s.y += carry.vy * dt; }
+      if (carry.t <= 0) {
+        events.push({ type: s.gesture === 'fist' ? 'fistEnd' : 'pinchEnd', x: s.x, y: s.y, vx: carry.job ? 0 : carry.vx, vy: carry.job ? 0 : carry.vy });
+        s.gesture = 'open'; wait = p.pause; carry = null;
+      }
+    } else if (p && plan) {
+      // The hand travels to where the target was, so moving targets are missed like in real life.
+      plan.t += dt;
+      const k = Math.min(1, plan.t / TRAVEL), e = k * k * (3 - 2 * k);
+      s.x = plan.from.x + (plan.to.x - plan.from.x) * e; s.y = plan.from.y + (plan.to.y - plan.from.y) * e;
+      if (k === 1) {
+        tries++;
+        if (Math.random() < p.miss) wait = p.pause * 0.6;
+        else if (plan.type === 'slap') { events.push({ type: 'slap', x: s.x, y: s.y, vx: 0, vy: 0 }); hits++; wait = p.pause; }
+        else {
+          events.push({ type: plan.type === 'fist' ? 'fistStart' : 'pinchStart', x: s.x, y: s.y, vx: 0, vy: 0 });
+          s.gesture = plan.type;
         }
+        if (events.length && plan.type !== 'slap') {
+          const mid = point(0, 0, 0), d = Math.hypot(s.x - mid.x, s.y - mid.y) || 1, v = 0.6 + Math.random() * 0.8;
+          carry = { t: plan.job ? 0.5 : 0.28, vx: ((s.x - mid.x) / d) * v, vy: ((s.y - mid.y) / d) * v, job: plan.job, from: { x: s.x, y: s.y } };
+        }
+        plan = null;
+      }
+    } else if (p && (wait -= dt) <= 0) {
+      const foes = game.creatures.filter((c) => c.enemy && c.onFeet && Math.hypot(c.pos.x, c.pos.z) < 10.4);
+      const crowd = (c: (typeof foes)[0]) => foes.filter((o) => o.pos.distanceTo(c.pos) < 1.9).length;
+      const hurt = game.world.houses.find((h) => h.hp > 0 && h.hp < 65), builders = game.creatures.filter((c) => c.builder).length;
+      const idle = game.creatures.find((c) => !c.enemy && c.state === 'walk' && !c.builder);
+      const err = () => gauss() * p.aim;
+      if (hurt && idle && builders < 2 && foes.length < 6) plan = { from: { x: s.x, y: s.y }, to: point(idle.pos.x + err(), 0.5, idle.pos.z + err()), t: 0, type: 'pinch', job: { x: hurt.x + err(), z: hurt.z + err() } };
+      else {
+        const c = foes.sort((a, b) => crowd(b) - crowd(a) || Math.hypot(a.pos.x, a.pos.z) - Math.hypot(b.pos.x, b.pos.z))[0];
+        if (c) plan = { from: { x: s.x, y: s.y }, to: point(c.pos.x + err(), c.height * 0.5, c.pos.z + err()), t: 0, type: crowd(c) > 1 ? (Math.random() < 0.6 ? 'fist' : 'slap') : 'pinch' };
       }
     }
     game.update(dt, s, events);
+    if (carry && carry.t > 0.2 && events.length) { if (game.held.length) hits++; else { carry = null; s.gesture = 'open'; wait = p!.pause * 0.6; } }
   }
-  return { result: game.housesStanding ? 'won' : 'lost', houses: game.housesStanding, clock: Math.round(game.clock), score: game.tally.score, splashed: game.tally.splashed, squashed: game.tally.squashed };
+  return { won: game.housesStanding > 0, houses: game.housesStanding, clock: Math.round(game.clock), score: game.tally.score, grabbed: tries ? hits / tries : 0 };
 }

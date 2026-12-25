@@ -6,8 +6,8 @@ import { Sound } from './audio.ts';
 import { Creature, type Kind } from './creature.ts';
 import { Fx } from './fx.ts';
 import { GRAB_RADIUS, HandView, SLAM_FALL } from './handView.ts';
-import { buildNight, DAWN, outcome, type Spawn, stars, waveAt } from './waves.ts';
-import { groundY, type House, ISLAND, SHORE, TOWER, World } from './world.ts';
+import { buildNight, DAWN, nightHit, nightSpeed, outcome, type Spawn, stars, waveAt } from './waves.ts';
+import { groundY, type House, ISLAND, REPAIR_REACH, SHORE, TOWER, World } from './world.ts';
 
 const STEP = 1 / 60;
 const GRAVITY = 24;
@@ -17,6 +17,9 @@ const SLAM = { kill: 1.6, push: 3.7, cooldown: 0.42 };
 /** How many fit into the closed hand. */
 const FULL_HAND = 10;
 const VILLAGERS = 7;
+/** Aim help. A closing hand twitches, so a pinch takes whoever was targeted during this time before it. */
+export const AIM = { memory: 0.38, skip: 0.04, slack: 1.6, fear: 0.35, zonePull: 1.1 };
+const REPAIR_PER_SECOND = 15;
 const POINTS: Record<Kind, number> = { villager: 0, grunt: 10, runner: 15, brute: 40 };
 
 export type GameNews =
@@ -60,6 +63,12 @@ export class Game {
   private spawned = 0;
   private lastWave = -1;
   private wasResting = false;
+  /** Recent targets under the hand, for AIM.memory. */
+  private aimed: { t: number; c: Creature }[] = [];
+  private clockReal = 0;
+  /** Screens per second. */
+  handSpeed = 0;
+  private zone = { x: 0, z: 0 };
   private acc = 0;
   private time = 0;
   private slamReady = 0;
@@ -104,16 +113,21 @@ export class Game {
   calm() { this.reset(); this.mode = 'calm'; }
   practice(roam = false) { this.reset(); this.roam = roam; this.mode = 'practice'; this.world.setNight(0); }
 
-  startNight(seed = Math.floor(Math.random() * 1e9)) {
+  /** Which night it is, from 1. Later ones are harder. */
+  nightNumber = 1;
+
+  startNight(seed = Math.floor(Math.random() * 1e9), number = this.nightNumber) {
     this.reset();
     this.mode = 'night';
-    this.night = buildNight(seed);
+    this.nightNumber = number;
+    this.night = buildNight(seed, number);
   }
 
   private reset() {
     for (const c of [...this.creatures]) this.remove(c);
     this.creatures = [];
     this.held = [];
+    this.aimed = [];
     this.candidate = null;
     for (const r of this.rocks) this.world.scene.remove(r.mesh);
     this.rocks = []; this.slams = [];
@@ -195,6 +209,8 @@ export class Game {
     cam.lookAt(this.lookAt);
     cam.updateMatrixWorld();
 
+    this.clockReal += real;
+    this.handSpeed = Math.hypot(s.vx, s.vy);
     for (const e of events) this.handle(e);
 
     const dt = real * this.timeScale * this.fx.slow;
@@ -209,6 +225,11 @@ export class Game {
       this.lastGrip.copy(this.grip);
     }
     this.candidate = this.held.length || !s.present ? null : this.pick(s.x, s.y);
+    if (this.candidate) this.aimed.push({ t: this.clockReal, c: this.candidate });
+    while (this.aimed.length && this.clockReal - this.aimed[0].t > AIM.memory) this.aimed.shift();
+    for (const c of this.creatures) c.scared = c === this.candidate && c.enemy;
+    this.zone = this.bunchCentre(this.grip.x, this.grip.z);
+    this.world.showJobs(this.mode !== 'over' && this.held.some((c) => !c.enemy), this.creatures.filter((c) => c.state === 'guard').length < 2);
 
     if (this.mode === 'night') this.runNight(dt);
     else if (this.mode === 'calm') this.world.setNight(0.08 + Math.sin(this.time * 0.05) * 0.06);
@@ -230,7 +251,7 @@ export class Game {
     this.fx.update(dt, real);
     if (this.time > this.comboUntil) this.combo = 0;
 
-    this.hand.update(real, s, mirror, crop, cam, this.grip, this.ground, !!this.candidate, this.held.length);
+    this.hand.update(real, s, mirror, crop, cam, this.grip, this.ground, this.candidate && { ...this.candidate.pos, r: this.candidate.stats.scale }, this.zone, this.held.length);
 
     const k = this.fx.shake ** 2;
     if (k > 0) {
@@ -292,8 +313,12 @@ export class Game {
   }
 
   /** The creature nearest to the cursor on screen, enemies slightly preferred. */
-  pick(x: number, y: number): Creature | null {
-    let best: Creature | null = null, bestD = this.reach;
+  pick(x: number, y: number, slack = 1): Creature | null { return this.near(x, y, slack)[0]?.c ?? null; }
+
+  private near(x: number, y: number, slack: number) {
+    // A fast hand is less exact, so it reaches further.
+    const reach = this.reach * slack * (1 + Math.min(0.4, this.handSpeed * 0.22));
+    const found: { c: Creature; d: number }[] = [];
     const cursor = this.at(x, y, 0.55, new THREE.Vector3());
     const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
     const v = new THREE.Vector3();
@@ -303,13 +328,31 @@ export class Game {
       v.y += c.height * 0.5;
       // Distance across the screen, in world units. Big ones are easier to hit.
       const d = Math.hypot(v.dot(right), v.dot(up)) - (c.stats.scale - 1) * 0.4 - (c.enemy ? 0.25 : 0) - (c === this.candidate ? 0.2 : 0) + (c.state === 'guard' ? 0.35 : 0);
-      if (d < bestD) { bestD = d; best = c; }
+      if (d < reach) found.push({ c, d });
     }
-    return best;
+    return found.sort((a, b) => a.d - b.d);
+  }
+
+  /** Who the player meant: the target of the last moments, if it is still about there. */
+  private meant(x: number, y: number): Creature | null {
+    const votes = new Map<Creature, number>();
+    for (const a of this.aimed) if (this.clockReal - a.t > AIM.skip) votes.set(a.c, (votes.get(a.c) ?? 0) + 1);
+    const around = new Set(this.near(x, y, AIM.slack).map((o) => o.c));
+    const best = [...votes].filter(([c]) => c.grabbable && around.has(c)).sort((a, b) => b[1] - a[1])[0];
+    return best?.[0] ?? this.pick(x, y);
+  }
+
+  /** The big circle slides a little towards the crowd next to it. */
+  private bunchCentre(x: number, z: number) {
+    const foes = this.creatures.filter((c) => c.enemy && c.grabbable && Math.hypot(c.pos.x - x, c.pos.z - z) < GRAB_RADIUS + 0.9);
+    if (!foes.length) return { x, z };
+    const dx = foes.reduce((a, c) => a + c.pos.x, 0) / foes.length - x, dz = foes.reduce((a, c) => a + c.pos.z, 0) / foes.length - z;
+    const k = Math.min(1, AIM.zonePull / (Math.hypot(dx, dz) || 1));
+    return { x: x + dx * k, z: z + dz * k };
   }
 
   private grab(e: GestureEvent) {
-    const c = this.pick(e.x, e.y);
+    const c = this.meant(e.x, e.y);
     if (!c || this.held.length) return;
     this.take(c);
     this.sound.grab(c.enemy);
@@ -328,6 +371,8 @@ export class Game {
   private grabAll(e: GestureEvent) {
     if (this.mode === 'over') return;
     const p = this.at(e.x, e.y, HOVER, new THREE.Vector3());
+    const at = this.bunchCentre(p.x, p.z);
+    p.x = at.x; p.z = at.z;
     const all = this.inCircle(p.x, p.z).slice(0, FULL_HAND - this.held.length);
     this.fx.ring(p.x, groundY(p.x, p.z) + 0.08, p.z, GRAB_RADIUS, 0xffd94a, 0.35);
     if (!all.length) return;
@@ -396,8 +441,8 @@ export class Game {
     this.world.scene.add(c.group);
     let speed = Math.hypot(vx, vz);
     const soft = speed < 3;
-    // People let go while still moving, so a villager over a job only needs to be slow enough.
-    if (speed < 11 && this.assign(c)) return;
+    // People let go while still moving. Inside a ring the wish is clear, whatever the speed.
+    if (this.assign(c)) return;
     if (soft) { vx *= 0.3; vz *= 0.3; } else {
       const limit = Math.min(1, 30 / speed);
       vx *= limit; vz *= limit; speed *= limit;
@@ -425,6 +470,7 @@ export class Game {
       const n = this.creatures.filter((o) => o.state === 'guard').length;
       if (n < 2) {
         c.set('guard');
+        c.builder = false;
         c.pos.set(TOWER.x + (n ? 0.36 : -0.3), TOWER.top, TOWER.z);
         c.group.rotation.set(0, 0, 0);
         c.timer = 0.8;
@@ -432,9 +478,10 @@ export class Game {
         return true;
       }
     }
-    const h = this.world.houses.find((o) => o.hp > 0 && o.hp < o.maxHp && Math.hypot(x - o.x, z - o.z) < o.r + 1.1);
+    const h = this.brokenHouse(x, z, REPAIR_REACH);
     if (h) {
       const a = Math.atan2(z - h.z, x - h.x), r = h.r + 0.45;
+      c.builder = true;
       c.pos.set(h.x + Math.cos(a) * r, 0, h.z + Math.sin(a) * r);
       c.group.rotation.set(0, Math.atan2(h.x - c.pos.x, h.z - c.pos.z), 0);
       c.target = this.world.houses.indexOf(h);
@@ -443,6 +490,12 @@ export class Game {
       return true;
     }
     return false;
+  }
+
+  /** The nearest damaged house whose wall is within this distance. */
+  private brokenHouse(x: number, z: number, within: number) {
+    return this.world.houses.filter((o) => o.hp > 0 && o.hp < o.maxHp).map((h) => ({ h, d: Math.hypot(x - h.x, z - h.z) - h.r }))
+      .filter((o) => o.d < within).sort((a, b) => a.d - b.d)[0]?.h;
   }
 
   private job(text: string, c: Creature, type: 'guard' | 'repair') {
@@ -680,7 +733,7 @@ export class Game {
           if (this.mode === 'over' && this.housesStanding) { c.set('flee'); break; }
           const h = this.nearestHouse(c);
           if (!h) { this.stand(c, dt); break; }
-          const d = this.walkTo(c, h.x, h.z, c.stats.speed, dt);
+          const d = this.walkTo(c, h.x, h.z, c.stats.speed * (this.mode === 'night' ? nightSpeed(this.nightNumber) : 1) * (c.scared ? AIM.fear : 1), dt);
           if (d < h.r + 0.42 * c.stats.scale + 0.1) { c.target = this.world.houses.indexOf(h); c.timer = 0.6; c.set('attack'); }
         } else {
           const danger = this.creatures.find((o) => o.enemy && o.onFeet && Math.hypot(o.pos.x - c.pos.x, o.pos.z - c.pos.z) < 2);
@@ -688,6 +741,13 @@ export class Game {
             const a = Math.atan2(c.pos.z - danger.pos.z, c.pos.x - danger.pos.x);
             c.goal = { x: THREE.MathUtils.clamp(c.pos.x + Math.cos(a) * 3, -6, 6), z: THREE.MathUtils.clamp(c.pos.z + Math.sin(a) * 3, -6, 6) };
             c.set('flee');
+            break;
+          }
+          // Builders run to the next damaged house by themselves.
+          const job = c.builder ? this.brokenHouse(c.pos.x, c.pos.z, 99) : undefined;
+          if (job) {
+            if (this.walkTo(c, job.x, job.z, 2.4, dt) < job.r + 0.5) { c.target = this.world.houses.indexOf(job); c.timer = 0; c.set('repair'); }
+            this.stand(c, dt);
             break;
           }
           c.timer -= dt;
@@ -701,7 +761,7 @@ export class Game {
         if (!h || h.hp <= 0 || this.mode === 'over') { c.set('walk'); break; }
         c.group.rotation.y = c.heading = Math.atan2(h.x - c.pos.x, h.z - c.pos.z);
         c.timer -= dt;
-        if (c.timer <= 0) { c.timer += 0.89; this.hurtHouse(h, c.stats.hit); }
+        if (c.timer <= 0) { c.timer += 0.89; this.hurtHouse(h, c.stats.hit * (this.mode === 'night' ? nightHit(this.nightNumber) : 1)); }
         break;
       }
       case 'flee': {
@@ -730,6 +790,8 @@ export class Game {
           // A gentle drop does not hurt.
           if (c.age < 0.9 && c.touched.size === 0 && Math.hypot(p.x - c.from.x, p.z - c.from.z) < 1) c.set('walk');
           else { c.set('stun'); this.fx.stars(p.x, 1.1, p.z); }
+          // A villager thrown at a damaged house understands the hint.
+          if (!c.enemy && !c.builder && c.byPlayer && this.brokenHouse(p.x, p.z, REPAIR_REACH + 1.5)) { c.builder = true; this.popup('Builder!', c, 'info'); }
         }
         break;
       }
@@ -766,7 +828,7 @@ export class Game {
       case 'repair': {
         const h = this.world.houses[c.target];
         if (!h || h.hp <= 0 || h.hp >= h.maxHp) { if (h && h.hp > 0) this.popup('Good as new!', c, 'info'); c.set('walk'); this.wander(c); break; }
-        h.hp = Math.min(h.maxHp, h.hp + 9 * dt);
+        h.hp = Math.min(h.maxHp, h.hp + REPAIR_PER_SECOND * dt);
         c.timer -= dt;
         if (c.timer <= 0) { c.timer = 0.385; this.sound.hammer(); this.fx.burst(c.pos.x + Math.sin(c.group.rotation.y) * 0.5, 0.8, c.pos.z + Math.cos(c.group.rotation.y) * 0.5, 2, 0xffe066, { speed: 1.5, up: 2, size: 0.06, life: 0.3 }); }
         break;

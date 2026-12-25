@@ -2,7 +2,7 @@
 
 A browser 3D game where your real hand becomes the giant hand of a god. The webcam sees your hand, and it appears over a tiny island. Pinch to grab one, close the whole hand to grab everyone in the circle, open to throw, slap with an open palm to smash.
 
-This is an early playable version: one tutorial and one night of 2.5 minutes. It exists to answer two questions. Is hand recognition reliable enough? Is grabbing and throwing fun?
+This is an early playable version: one tutorial and numbered nights of 2.5 minutes, each harder than the last. It exists to answer two questions. Is hand recognition reliable enough? Is grabbing and throwing fun?
 
 ## Run it
 
@@ -42,7 +42,9 @@ If the page does not open, check that the computer's firewall allows Node.js, an
 | Throw | Swing and part the fingers a little | Let go while moving | Let go while moving |
 | Slap | Push the open palm towards the camera, fast | Quick right click, Space or a quick click | Tap, or the red button |
 
-Put a villager on the tower and they throw rocks at enemies. Put one next to a damaged house and they repair it.
+Green rings show where a carried villager is useful. On the tower they throw rocks. In the ring of a damaged house they become a builder: they repair it and then run to the next damaged house by themselves.
+
+The yellow ring sits on whoever a pinch would take, and that enemy freezes in fear, so there is no need to aim exactly. Every night you survive makes the next one harder. The night number is remembered on this device.
 
 **Playground** (main menu or pause) has no timer and no losing. With a camera it shows live bars for each gesture and sliders to make them easier or harder. The sliders are remembered on this device.
 

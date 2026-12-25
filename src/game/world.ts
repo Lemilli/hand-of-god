@@ -15,6 +15,8 @@ export interface House {
   x: number; z: number; r: number; hp: number; maxHp: number;
   group: THREE.Group; roof: THREE.Mesh; rubble: THREE.Mesh; standing: THREE.Group;
   windows: THREE.Mesh; bar: THREE.Group; fill: THREE.Mesh;
+  /** Shown while a villager is carried and this house needs a builder. */
+  call: THREE.Mesh;
   shake: number; smoke: number;
 }
 
@@ -26,6 +28,8 @@ const HOUSES: [number, number, number, number, number][] = [
   [5, 1.9, -1.1, 1, 0xd9573f],
   [-3.7, 2.9, 0.9, 1.05, 0x7a6bc4],
 ];
+/** How far from the wall a villager can be dropped and still start repairing. */
+export const REPAIR_REACH = 2;
 export const TOWER = { x: 1, z: 4.2, top: 2.3, r: 0.9 };
 
 export class World {
@@ -37,6 +41,7 @@ export class World {
     time: { value: 0 }, shallow: { value: new THREE.Color() }, deep: { value: new THREE.Color() },
     foam: { value: new THREE.Color() }, shore: { value: SHORE }, haze: { value: new THREE.Color() },
   };
+  private towerCall!: THREE.Mesh;
   private windowMat = new THREE.MeshBasicMaterial({ color: 0xffc65c });
 
   constructor() {
@@ -184,11 +189,29 @@ export class World {
     group.rotation.y = turn;
     group.scale.setScalar(size);
     bar.position.set(x, 2.75 * size, z);
+    const call = this.jobRing(x, z, 1.15 * size + REPAIR_REACH);
     this.scene.add(group, bar);
-    this.houses.push({ x, z, r: 1.15 * size, hp: 100, maxHp: 100, group, standing, roof, rubble, windows, bar, fill, shake: 0, smoke: 0 });
+    this.houses.push({ x, z, r: 1.15 * size, hp: 100, maxHp: 100, group, standing, roof, rubble, windows, bar, fill, call, shake: 0, smoke: 0 });
+  }
+
+  private jobRing(x: number, z: number, r: number) {
+    const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.16, r, 56).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x8df07a, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false }));
+    m.position.set(x, 0.05, z);
+    m.visible = false;
+    this.scene.add(m);
+    return m;
+  }
+
+  /** Lights up every place where the carried villager is useful. */
+  showJobs(on: boolean, towerFree: boolean) {
+    const pulse = 0.55 + Math.sin(this.seaU.time.value * 7) * 0.3;
+    for (const h of this.houses) { h.call.visible = on && h.hp > 0 && h.hp < h.maxHp; (h.call.material as THREE.MeshBasicMaterial).opacity = pulse; }
+    this.towerCall.visible = on && towerFree;
+    (this.towerCall.material as THREE.MeshBasicMaterial).opacity = pulse * 0.7;
   }
 
   private tower() {
+    this.towerCall = this.jobRing(TOWER.x, TOWER.z, 1.35);
     const parts = [
       ...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => piece(box(0.14, 2.3, 0.14), 0x8a5a3a, { at: [a * 0.52, 1.12, b * 0.52], rot: [b * 0.07, 0, -a * 0.07] })),
       ...[0.7, 1.5].flatMap((y) => [1, -1].map((s) => piece(box(1.1, 0.09, 0.09), 0x9b6b45, { at: [0, y, s * 0.5] }))),

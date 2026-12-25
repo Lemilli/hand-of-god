@@ -39,10 +39,11 @@ export interface Thresholds {
 export const DEFAULT_THRESHOLDS: Thresholds = { pinchStart: 0.36, release: 0.12, fistStart: 0.58, fistRelease: 0.28, slap: 1 };
 
 /**
- * Growth of the hand in the picture, as a logarithm: 0.22 is a quarter bigger, for example from
- * 50 to 40 cm. Measured on a drawn hand: a push gives 0.34 and more, any other movement up to 0.11.
+ * Growth of the hand in the picture, as a logarithm: 0.11 is a tenth bigger, for example from 50 to
+ * 45 cm. On a real hand slaps gave 0.31 to 0.62, and anything else up to 0.12, but slowly. So a light
+ * push is enough as long as it is quick: the rate is growth per second.
  */
-const SLAP = { growth: 0.22, rate: 1.05, rateMs: 180, windowMs: 280, drawnIn: 0.07, gapShrink: 0.18, rearmMs: 450, quietMs: 260 };
+export const SLAP = { growth: 0.11, rate: 0.85, fewFrames: 1.4, rateMs: 180, windowMs: 280, drawnIn: 0.07, gapShrink: 0.18, rearmMs: 450, quietMs: 260, afterGripMs: 350 };
 
 export const TIMING = {
   /** A borderline gesture must repeat for this long. A clear one starts at once. */
@@ -104,7 +105,7 @@ export function reachBox(cal: Calibration, aspect: number): Reach {
 interface Sample {
   t: number; x: number; y: number;
   /** Palm size in picture heights, and whether the hand is open: for slaps. */
-  size?: number; flat?: boolean; gap?: number;
+  size?: number; spread?: number; flat?: boolean; gap?: number;
   bend?: number;
 }
 
@@ -162,6 +163,7 @@ export class HandEngine {
   /** When the fingertips began to part. */
   private partedAt = 0;
   private slapReadyAt = 0;
+  private gripEndedAt = -1e9;
   private fistEndedAt = -1e9;
   private pendingSince: Partial<Record<'pinch' | 'fist' | 'release' | 'unfist', number>> = {};
   private jump: Sample | null = null;
@@ -199,14 +201,19 @@ export class HandEngine {
     this.frame = frame;
     this.metrics = m;
     this.lastSeen = t;
-    this.history.push({ t, x: raw.x, y: raw.y, size: m.size, bend: m.bend, gap: m.pinchGap, flat: looseOpen(m, this.thresholds) });
+    this.history.push({ t, x: raw.x, y: raw.y, size: m.size, spread: m.spread, bend: m.bend, gap: m.pinchGap, flat: looseOpen(m, this.thresholds) });
     while (this.history.length > 40) this.history.shift();
     this.x = this.fx.next(raw.x, t);
     this.y = this.fy.next(raw.y, t);
     const v = velocity(this.history, t, 90);
     this.vx = v.vx; this.vy = v.vy;
 
-    if (!this.present) { this.present = true; this.emit('found'); }
+    if (!this.present) {
+      this.present = true;
+      // A hand that is only coming into view grows too.
+      this.gripEndedAt = t;
+      this.emit('found');
+    }
     this.classify(m, t);
   }
 
@@ -247,7 +254,7 @@ export class HandEngine {
       const opened = this.tightest - closed;
       this.meters.letGo = opened / th.fistRelease;
       if (held('unfist', opened > th.fistRelease, false)) {
-        this.fistEndedAt = t;
+        this.fistEndedAt = this.gripEndedAt = t;
         this.state = 'relaxed';
         this.wide = this.calmGap = m.pinchGap;
         this.shut = 0;
@@ -273,6 +280,7 @@ export class HandEngine {
       if (clear || waited >= TIMING.smallReleaseMs) {
         this.state = 'relaxed';
         this.wide = this.calmGap = m.pinchGap;
+        this.gripEndedAt = t;
         this.pendingSince = {};
         // The throw happened when the fingers began to part, so look that much further back.
         this.emit('pinchEnd', velocity(this.history, t, TIMING.throwWindowMs + this.gap + waited));
@@ -333,19 +341,22 @@ export class HandEngine {
    */
   private slap(t: number, vanished: boolean) {
     const h = this.history, now = h[h.length - 1];
-    if (!now?.flat || t < this.slapReadyAt) return;
+    // A hand that has just let go is still unfolding, and that looks like growing.
+    if (!now?.flat || t < this.slapReadyAt || t - this.gripEndedAt < SLAP.afterGripMs) return;
     const k = this.thresholds.slap * (vanished ? 0.75 : 1);
     // Only the unbroken stretch of open-hand frames counts: opening the fingers changes the size too.
     const run: Sample[] = [];
     for (let i = h.length - 1; i >= 0 && h[i].flat && now.t - h[i].t <= SLAP.windowMs; i--) run.push(h[i]);
     if (run.length < 2 || now.t - run[run.length - 1].t < 60) return;
-    const small = run.reduce((a, b) => (b.size! < a.size! ? b : a));
+    const small = run.reduce((a, b) => (b.spread! < a.spread! ? b : a));
     // Reaching forward while the fingers draw in is the start of a grab.
     const drawnIn = now.bend! - small.bend! > SLAP.drawnIn || small.gap! - now.gap! > SLAP.gapShrink;
-    const growth = Math.log(now.size! / small.size!);
+    const growth = Math.log(now.spread! / small.spread!);
     const rate = slope(run.filter((s) => now.t - s.t <= SLAP.rateMs || s === run[1]));
-    this.meters.slap = drawnIn ? 0 : Math.max(0, growth) / (SLAP.growth * k);
-    if (drawnIn || growth < SLAP.growth * k || rate < SLAP.rate * k) return;
+    // A slow camera gives few frames, and then noise weighs more.
+    const need = SLAP.growth * k * (run.length < 6 ? SLAP.fewFrames : 1);
+    this.meters.slap = drawnIn ? 0 : Math.max(0, growth) / need;
+    if (drawnIn || growth < need || rate < SLAP.rate * k) return;
     this.slapReadyAt = t + SLAP.rearmMs;
     // Aim where the push began: the push itself drags the cursor away from the target.
     this.events.push({ type: 'slap', x: small.x, y: small.y, vx: 0, vy: 0 });
@@ -416,9 +427,9 @@ export class HandEngine {
 
 /** Growth per second: a straight line through the logarithm of the size, steadier than two points. */
 function slope(v: Sample[]) {
-  const n = v.length, mt = v.reduce((a, s) => a + s.t, 0) / n, ms = v.reduce((a, s) => a + Math.log(s.size!), 0) / n;
+  const n = v.length, mt = v.reduce((a, s) => a + s.t, 0) / n, ms = v.reduce((a, s) => a + Math.log(s.spread!), 0) / n;
   let up = 0, down = 0;
-  for (const s of v) { up += (s.t - mt) * (Math.log(s.size!) - ms); down += (s.t - mt) ** 2; }
+  for (const s of v) { up += (s.t - mt) * (Math.log(s.spread!) - ms); down += (s.t - mt) ** 2; }
   return down ? (up / down) * 1000 : 0;
 }
 

@@ -112,7 +112,7 @@ function setInput(mode: InputMode) {
   if (!cam) { tracker.detach(); camera.close(); game.hand.forgetPhoto(); crop = null; }
   engine.drain(); pointer.drain();
   game.hand.reset();
-  game.reach = cam ? 1.55 : mode === 'touch' ? 1.5 : 1.15;
+  game.reach = cam ? 1.75 : mode === 'touch' ? 1.6 : 1.2;
   $('eye').hidden = !cam;
   $('btnFlip').hidden = !(cam && touchDevice);
   for (const el of [$('video'), $('bones')]) el.classList.toggle('mirror', camera.facing === 'user');
@@ -137,7 +137,9 @@ function menu() {
       { label: '🖐️ Play with my hand', main: true, run: () => void startCamera() },
       { label: touchDevice ? '👆 Play with touch' : '🖱️ Play with mouse', run: startPointer },
       { label: '🧪 Playground with my hand', run: () => { goal = 'play'; void startCamera(); } },
+      ...(night > 1 ? [{ label: 'Start over from night 1', run: () => { setNight(1); menu(); } }] : []),
     ],
+    ...(night > 1 ? { text: `Welcome back. Next up: night ${night}. Every night is harder than the last.` } : {}),
     small: 'The camera is optional. Video stays on this device: it is not saved and not sent anywhere.',
   });
 }
@@ -218,11 +220,17 @@ async function finishRecording(r: Recorder) {
   });
 }
 
+const NIGHT_KEY = 'hand-of-god.night';
+/** The next night to play. Winning moves it on, and it is remembered on this device. */
+let night = 1;
+try { night = Math.max(1, Math.min(99, Number(localStorage.getItem(NIGHT_KEY)) || 1)); } catch { /* private mode */ }
+function setNight(n: number) { night = n; try { localStorage.setItem(NIGHT_KEY, String(n)); } catch { /* private mode */ } }
+
 function startNight() {
   card(null);
   scene = 'night'; paused = false; lesson = null; play = null; goal = 'night';
-  game.startNight();
-  banner('Night falls');
+  game.startNight(undefined, night);
+  banner(`Night ${night}`);
 }
 
 function setPaused(on: boolean) {
@@ -250,14 +258,19 @@ game.onNews = (n) => {
   if (n.type === 'rest') banner('Rest your hand');
   if (n.type === 'over') {
     scene = 'over';
+    const played = game.nightNumber;
+    if (n.won) setNight(played + 1);
     banner(n.won ? 'Sunrise!' : 'The village is gone');
     const t = game.tally;
     setTimeout(() => {
       if (scene !== 'over') return;
       card({
-        title: n.won ? 'The village lives' : 'The night won', stars: n.stars,
+        title: n.won ? `Night ${played} survived` : 'The night won', stars: n.stars,
         nums: [[`Score`, String(t.score)], ['Into the sea', String(t.splashed)], ['Smashed', String(t.squashed)], ['Longest throw', `${t.longest} m`], ['Best combo', `x${t.bestCombo}`], ['Houses saved', `${game.housesStanding}/5`]],
-        buttons: [{ label: 'Play again', main: true, run: startNight }, { label: 'Menu', run: menu }],
+        buttons: [
+          { label: n.won ? `On to night ${night}` : `Try night ${night} again`, main: true, run: startNight },
+          { label: 'Menu', run: menu },
+        ],
       });
     }, 2300);
   }
@@ -435,7 +448,7 @@ function step(dt: number, now: number) {
 
   if (playing) {
     const w = waveAt(game.clock), left = Math.ceil(DAWN - game.clock);
-    const label = scene === 'over' ? (game.housesStanding ? 'Sunrise' : 'Night') : left <= 15 ? `Dawn in ${Math.max(0, left)} s` : w.resting ? (game.clock < 5 ? 'Get ready' : 'Rest your hand') : `Wave ${w.index + 1} of 3`;
+    const label = scene === 'over' ? (game.housesStanding ? 'Sunrise' : 'Night') : left <= 15 ? `Dawn in ${Math.max(0, left)} s` : w.resting ? (game.clock < 5 ? 'Get ready' : 'Rest your hand') : `Night ${game.nightNumber}, wave ${w.index + 1} of 3`;
     const key = `${game.tally.score}|${label}|${game.world.houses.map((h) => +(h.hp > 0)).join('')}`;
     if (key !== hud) {
       hud = key;
@@ -459,9 +472,10 @@ function step(dt: number, now: number) {
 if (import.meta.env.DEV) {
   Object.assign(window, { god: { game, engine, tracker, pointer, camera, debug, step, startNight, startLesson, get lesson() { return lesson; }, get recorder() { return recorder; }, startRecording, get scene() { return scene; } } });
   const { MouseBot } = await import('./dev/mouseBot.ts');
-  const { simulateNight } = await import('./dev/sim.ts');
+  const { PLAYERS, simulateNight } = await import('./dev/sim.ts');
+  const { AIM } = await import('./game/game.ts');
   const { pickCheck } = await import('./dev/pickCheck.ts');
-  Object.assign(window, { bot: new MouseBot(game, stage), simulateNight, pickCheck: () => pickCheck(game) });
+  Object.assign(window, { bot: new MouseBot(game, stage), simulateNight, PLAYERS, AIM, pickCheck: () => pickCheck(game) });
   // ?fake replaces the webcam with a drawn hand, see src/dev/fakeCamera.ts
   if (new URLSearchParams(location.search).has('fake')) {
     const { FakeCamera } = await import('./dev/fakeCamera.ts');

@@ -24,6 +24,13 @@ describe('night', () => {
     }
   });
 
+  it('gets harder with every night, up to a limit', () => {
+    const size = [1, 2, 3, 5, 10, 30].map((n) => buildNight(4, n).length);
+    for (let i = 1; i < size.length - 1; i++) expect(size[i]).toBeGreaterThan(size[i - 1]);
+    expect(size[size.length - 1]).toBeLessThan(size[0] * 2.7);
+    for (const s of buildNight(4, 30)) expect(s.t).toBeLessThan(DAWN - 8);
+  });
+
   it('lasts two to three minutes', () => {
     expect(DAWN).toBeGreaterThanOrEqual(120);
     expect(DAWN).toBeLessThanOrEqual(180);

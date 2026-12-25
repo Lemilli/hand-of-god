@@ -42,6 +42,9 @@ export class HandView {
   /** Slides the picture so that closed fingertips sit exactly on the held creature. */
   private slide = { x: 0, y: 0 };
   private fade = 0;
+  private lock = 0;
+  private lockAt = new THREE.Vector3();
+  private tmp = new THREE.Vector3();
   private slamAge = 9;
   private slamAt = new THREE.Vector3();
   private key = new THREE.DirectionalLight(0xffffff, 1.5);
@@ -77,9 +80,11 @@ export class HandView {
   /**
    * @param grip where the fingers are, on the player's line of sight
    * @param ground the point right below
-   * @param active a creature is close enough to be picked up
+   * @param target the creature that a pinch would take
+   * @param zone centre of the whole-hand grab
    */
-  update(dt: number, s: HandState, mirror: boolean, crop: Crop | null, camera: THREE.Camera, grip: THREE.Vector3, ground: THREE.Vector3, active: boolean, held = 0) {
+  update(dt: number, s: HandState, mirror: boolean, crop: Crop | null, camera: THREE.Camera, grip: THREE.Vector3, ground: THREE.Vector3, target: { x: number; y: number; z: number; r: number } | null, zone: { x: number; z: number }, held = 0) {
+    const active = !!target;
     this.slamAge += dt;
     this.fade += ((s.present && s.lostFor < 700 ? 1 : 0) - this.fade) * Math.min(1, dt * 12);
     const slamming = this.slamAge < SLAM_TOTAL;
@@ -148,13 +153,17 @@ export class HandView {
     this.shadowPivot.rotation.set(-Math.PI / 2, 0, 0);
     this.shadowPivot.scale.set(PALM * 0.8, PALM * 0.8, 0.0001);
     const pulse = active ? 1.12 + Math.sin(performance.now() * 0.012) * 0.07 : 1;
-    this.marker.position.set(gx, ground.y + 0.06, gz);
-    this.marker.scale.setScalar(s.gesture === 'pinch' ? 0.7 : held > 1 ? 1.3 : pulse);
-    this.dot.position.copy(this.marker.position);
+    // The ring jumps onto the creature that would be taken: no need to aim exactly.
+    const snap = target && !slamming ? 1 : 0, follow = 1 - Math.exp(-dt * 22);
+    this.lock += (snap - this.lock) * follow;
+    if (target) this.lockAt.lerp(this.tmp.set(target.x, target.y, target.z), this.lock < 0.1 ? 1 : follow);
+    this.marker.position.set(gx, ground.y + 0.06, gz).lerp(this.tmp.set(this.lockAt.x, this.lockAt.y + 0.06, this.lockAt.z), this.lock);
+    this.marker.scale.setScalar((s.gesture === 'pinch' ? 0.7 : held > 1 ? 1.3 : pulse) * (1 + this.lock * ((target?.r ?? 1) - 1)));
+    this.dot.position.set(gx, ground.y + 0.06, gz);
     // Brighter while the hand closes, so it is clear who will be taken.
     const closing = s.metrics ? THREE.MathUtils.clamp(s.metrics.fist / 0.5, 0, 1) : s.gesture === 'fist' ? 1 : 0;
     this.zone.visible = this.marker.visible && !held && !slamming;
-    this.zone.position.copy(this.marker.position);
+    this.zone.position.set(zone.x, ground.y + 0.06, zone.z);
     (this.zone.material as THREE.MeshBasicMaterial).opacity = 0.28 + closing * 0.6;
     (this.zone.material as THREE.MeshBasicMaterial).color.set(closing > 0.5 ? 0xffd94a : 0xffffff);
     (this.marker.material as THREE.MeshBasicMaterial).color.set(active || held ? 0xffd94a : 0xffffff);

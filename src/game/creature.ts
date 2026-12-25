@@ -106,6 +106,10 @@ export class Creature {
   byPlayer = false;
   chain = 0;
   touched = new Set<number>();
+  /** The hand is right above: it freezes in fear, which makes it easier to catch. */
+  scared = false;
+  /** A villager who was put on a damaged house once keeps looking for the next one. */
+  builder = false;
   held = { swing: 0, swingV: 0, tilt: 0, tiltV: 0 };
   private rig = new THREE.Group();
   private eye: THREE.Mesh;
@@ -147,10 +151,10 @@ export class Creature {
   animate(dt: number, time: number) {
     const [al, ar, ll, lr] = this.limbs, r = this.rig, s = this.state;
     const panic = s === 'held' || s === 'fly' || s === 'drown' || s === 'swim';
-    const wide = panic ? 1.35 : 1;
+    const wide = panic || this.scared ? 1.35 : 1;
     this.eye.scale.y += (wide - this.eye.scale.y) * Math.min(1, dt * 14);
     this.eye.position.y = 0.84 * (1 - this.eye.scale.y);
-    const open = panic ? 2.4 : s === 'attack' ? 1.5 : 1;
+    const open = panic || this.scared ? 2.4 : s === 'attack' ? 1.5 : 1;
     this.mouth.scale.y += (open - this.mouth.scale.y) * Math.min(1, dt * 14);
     this.mouth.position.y = 0.68 * (1 - this.mouth.scale.y);
     r.position.set(0, 0, 0);
