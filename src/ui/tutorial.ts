@@ -6,7 +6,7 @@ import type { HandEngine, HandState } from '../input/gestures.ts';
 
 export type InputMode = 'camera' | 'mouse' | 'touch';
 
-interface Step { id: 'palm' | 'job' | 'throw' | 'bunch' | 'smash'; icon: string; title: Record<InputMode, string>; text: Record<InputMode, string> }
+interface Step { id: 'palm' | 'job' | 'throw' | 'bunch' | 'smash' | 'shield'; icon: string; title: Record<InputMode, string>; text: Record<InputMode, string> }
 
 const same = (t: string) => ({ camera: t, mouse: t, touch: t });
 
@@ -20,6 +20,8 @@ export const STEPS: Step[] = [
     text: { camera: 'It takes everyone in the big circle. Swing and open to throw.', mouse: 'It takes everyone in the big circle. Let go while moving.', touch: 'It takes everyone in the big circle. Let go while moving.' } },
   { id: 'smash', icon: '🖐️', title: { camera: 'Slap them with an open palm', mouse: 'Quick right click to slap', touch: 'Tap to slap' },
     text: { camera: 'Push your open hand towards the camera, fast.', mouse: 'Or a quick click, or Space. The palm falls on the ring.', touch: 'Tap the imps, or use the red button.' } },
+  { id: 'shield', icon: '☄️', title: { camera: 'Meteor! Hold your open palm under it', mouse: 'Meteor! Hold the button on the circle', touch: 'Meteor! Hold your finger on the circle' },
+    text: { camera: 'Cover the red circle until it hits your shield. A slap at the last moment is a perfect hit.', mouse: 'An open palm is a shield. Keep holding until it hits.', touch: 'An open palm is a shield. Keep holding until it hits.' } },
 ];
 
 /** Short lessons, one gesture each. With a camera they also tune the gesture thresholds. */
@@ -39,6 +41,7 @@ export class Tutorial {
   private fistPeak = 0;
   private actors: Creature[] = [];
   private hadBunch = false;
+  private meteorIn = 0.4;
   private lastFrameT = 0;
   private game: Game;
   private engine: HandEngine | null;
@@ -74,6 +77,7 @@ export class Tutorial {
   news(n: GameNews) {
     const id = this.step?.id;
     if (this.wait > 0) return;
+    if (id === 'shield' && n.type === 'block') { this.pass(); return; }
     if (n.type === 'bunch' && n.count > 1) this.hadBunch = true;
     if (id === 'bunch' && this.hadBunch && (n.type === 'splash' || n.type === 'squash') && n.enemy) { this.pass(); return; }
     if ((id === 'job' && n.type === 'guard') || (id === 'throw' && (n.type === 'splash' || n.type === 'squash') && n.enemy) || (id === 'smash' && n.type === 'squash')) this.pass();
@@ -108,6 +112,8 @@ export class Tutorial {
       // The imp may wander out of play, always keep one to throw.
       if (!this.game.creatures.some((c) => c.enemy && c.state !== 'drown' && c.state !== 'flat')) this.setScene('throw');
     }
+    // Another one falls until one is stopped.
+    if (id === 'shield' && !this.game.meteors.falling && (this.meteorIn -= dt) <= 0) { this.meteorIn = 1.2; this.game.dropStar('small', { x: 1.6, z: 5.6 }); }
     if (id === 'bunch') this.progress = this.game.held.length > 1 ? 0.55 : 0;
     // One leftover is not a bunch.
     const left = this.game.creatures.filter((c) => c.enemy && c.state !== 'drown' && c.state !== 'flat').length;
@@ -127,6 +133,7 @@ export class Tutorial {
       const c = this.actors.find((a) => a.grabbable && a.state !== 'gone');
       return c && !g.held.length ? { x: c.pos.x, y: c.pos.y + 1.3, z: c.pos.z } : null;
     }
+    if (id === 'shield') { const m = g.meteors.list[0]; return m && !m.covered ? { x: m.x, y: 0.6, z: m.z } : null; }
     return null;
   }
 

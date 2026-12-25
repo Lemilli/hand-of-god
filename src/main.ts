@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Game } from './game/game.ts';
-import { DAWN, waveAt } from './game/waves.ts';
+import { buildMeteors, buildNight, DAWN, waveAt } from './game/waves.ts';
 import { Camera, CAMERA_ERROR_TEXT, CameraFailure } from './input/camera.ts';
 import { HandEngine, type HandState } from './input/gestures.ts';
 import { cameraHint } from './input/hints.ts';
@@ -12,6 +12,7 @@ import { Debug } from './ui/debug.ts';
 import { $, banner, card, popup } from './ui/dom.ts';
 import { type Recording, scoreRecording } from './input/recording.ts';
 import { Recorder, saveRecording } from './ui/recorder.ts';
+import { Rest } from './ui/rest.ts';
 import { loadTuning, Playground } from './ui/playground.ts';
 import { type InputMode, Tutorial } from './ui/tutorial.ts';
 
@@ -26,18 +27,22 @@ const game = await Game.create();
 const camera = new Camera($<HTMLVideoElement>('video'));
 const tracker = new Tracker();
 const engine = new HandEngine();
+/** The second hand can only hold a shield. */
+const engine2 = new HandEngine();
 const pointer = new PointerInput(stage);
 const debug = new Debug();
 const touchDevice = matchMedia('(pointer: coarse)').matches;
 
 let input: InputMode = touchDevice ? 'touch' : 'mouse';
-let scene: 'menu' | 'loading' | 'lesson' | 'play' | 'record' | 'night' | 'over' = 'menu';
+let scene: 'menu' | 'loading' | 'lesson' | 'play' | 'record' | 'rest' | 'night' | 'over' = 'menu';
 /** Where calibration and lessons lead. */
 let goal: 'night' | 'play' = 'night';
 let paused = false;
 let lesson: Tutorial | null = null;
 let play: Playground | null = null;
 let recorder: Recorder | null = null;
+let rest: Rest | null = null;
+let crop2: Crop | null = null;
 let lastResult: ProcessResult | null = null;
 let crop: Crop | null = null;
 let recording: HandFrame[] | null = null;
@@ -50,7 +55,12 @@ tracker.onResult = (r, t) => {
   engine.mirror = camera.facing === 'user';
   engine.ingest(r.frame, t);
   recorder?.frame(r.frame, t);
-  game.hand.tooDark = r.light === 'dark';
+  engine2.mirror = engine.mirror;
+  engine2.calibration = engine.calibration;
+  engine2.ingest(r.second?.frame ?? null, t);
+  engine2.drain();
+  if (r.second?.crop) { game.otherHand.setPhoto(r.second.crop); crop2 = r.second.cropRect; }
+  game.hand.tooDark = game.otherHand.tooDark = r.light === 'dark';
   if (r.crop) { game.hand.setPhoto(r.crop); crop = r.cropRect; }
   if (r.frame && recording) recording.push(r.frame);
   drawBones(r.frame);
@@ -97,7 +107,7 @@ Object.assign(engine.thresholds, loadTuning());
 
 function cameraProblem(warn: string) {
   scene = 'menu';
-  lesson = null; play = null; recorder = null;
+  lesson = null; play = null; recorder = null; rest = null;
   setInput(touchDevice ? 'touch' : 'mouse');
   game.calm();
   card({
@@ -127,7 +137,7 @@ function startPointer() {
 // ------------------------------------------------------------------ flow
 
 function menu() {
-  scene = 'menu'; paused = false; lesson = null; play = null; recorder = null; goal = 'night';
+  scene = 'menu'; paused = false; lesson = null; play = null; recorder = null; rest = null; goal = 'night';
   game.calm();
   setInput(touchDevice ? 'touch' : 'mouse');
   card({
@@ -150,7 +160,7 @@ function keepAwake() { void navigator.wakeLock?.request('screen').catch(() => {}
 function startLesson() {
   card(null);
   keepAwake();
-  scene = 'lesson'; paused = false; play = null;
+  scene = 'lesson'; paused = false; play = null; rest = null;
   game.practice();
   const box = $('lesson');
   lesson = new Tutorial(game, input === 'camera' ? engine : null, goal === 'play' ? ['palm'] : undefined);
@@ -171,7 +181,7 @@ function startLesson() {
 function startPlayground() {
   card(null);
   keepAwake();
-  scene = 'play'; paused = false; lesson = null; recorder = null; goal = 'play';
+  scene = 'play'; paused = false; lesson = null; recorder = null; rest = null; goal = 'play';
   game.practice(true);
   play = new Playground(game, engine, input === 'camera');
 }
@@ -226,8 +236,21 @@ let night = 1;
 try { night = Math.max(1, Math.min(99, Number(localStorage.getItem(NIGHT_KEY)) || 1)); } catch { /* private mode */ }
 function setNight(n: number) { night = n; try { localStorage.setItem(NIGHT_KEY, String(n)); } catch { /* private mode */ } }
 
+/** Between nights: the village in the sun, a countdown for the arms, and no automatic start. */
+function startRest() {
+  card(null);
+  keepAwake();
+  scene = 'rest'; paused = false; lesson = null; play = null; goal = 'night';
+  game.calm();
+  const stars = buildMeteors(1, night), giants = stars.filter((m) => m.kind === 'giant').length, small = stars.length - giants;
+  const s = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  rest = new Rest(input === 'camera' ? engine : null, `Night ${night}`,
+    `About ${Math.round(buildNight(1, night).length / 5) * 5} imps and ${s(small, 'meteor')}.${giants ? ` ${s(giants, 'giant meteor')}: push with both palms!` : ''}`, startNight);
+}
+
 function startNight() {
   card(null);
+  rest = null;
   scene = 'night'; paused = false; lesson = null; play = null; goal = 'night';
   game.startNight(undefined, night);
   banner(`Night ${night}`);
@@ -256,6 +279,7 @@ game.onNews = (n) => {
   lesson?.news(n);
   if (n.type === 'wave') banner(['First wave', 'They brought friends', 'Last wave!'][n.index]);
   if (n.type === 'rest') banner('Rest your hand');
+  if (n.type === 'meteor' && scene !== 'lesson') banner(n.giant ? (input === 'camera' ? 'GIANT! Both palms up!' : 'GIANT! Hold the shield!') : 'Meteor! Open your palm');
   if (n.type === 'over') {
     scene = 'over';
     const played = game.nightNumber;
@@ -266,9 +290,9 @@ game.onNews = (n) => {
       if (scene !== 'over') return;
       card({
         title: n.won ? `Night ${played} survived` : 'The night won', stars: n.stars,
-        nums: [[`Score`, String(t.score)], ['Into the sea', String(t.splashed)], ['Smashed', String(t.squashed)], ['Longest throw', `${t.longest} m`], ['Best combo', `x${t.bestCombo}`], ['Houses saved', `${game.housesStanding}/5`]],
+        nums: [[`Score`, String(t.score)], ['Into the sea', String(t.splashed)], ['Smashed', String(t.squashed)], ['Longest throw', `${t.longest} m`], ['Meteors stopped', String(t.blocked)], ['Houses saved', `${game.housesStanding}/5`]],
         buttons: [
-          { label: n.won ? `On to night ${night}` : `Try night ${night} again`, main: true, run: startNight },
+          { label: n.won ? `On to night ${night}` : `Try night ${night} again`, main: true, run: startRest },
           { label: 'Menu', run: menu },
         ],
       });
@@ -278,7 +302,11 @@ game.onNews = (n) => {
 
 // ------------------------------------------------------------------ controls
 
-pointer.canGrab = (x, y) => scene !== 'over' && !!game.pick(x, y);
+// Under a small meteor the shield comes first, unless the press is right on somebody. Under a giant, always.
+pointer.canGrab = (x, y) => {
+  const meteor = game.underMeteor(x, y);
+  return scene !== 'over' && meteor !== 'giant' && !!game.pick(x, y, meteor ? 0.45 : 1);
+};
 $('btnPause').onclick = () => setPaused(!paused);
 $('btnSound').onclick = () => toggleSound();
 $('btnFlip').onclick = async () => {
@@ -290,7 +318,8 @@ $('btnFlip').onclick = async () => {
   tracker.attach(camera.video);
 };
 $('btnDebug').onclick = () => toggleDebug();
-$('skip').onclick = () => (goal === 'play' ? startPlayground() : startNight());
+$('skip').onclick = () => (goal === 'play' ? startPlayground() : startRest());
+$('restGo').onclick = () => { $('restGo').blur(); rest?.go(); };
 $('playNight').onclick = startNight;
 $('playRecord').onclick = startRecording;
 $('recStart').onclick = () => { $('recStart').blur(); recorder?.start(); };
@@ -307,6 +336,7 @@ function toggleDebug() { $('debug').hidden = !$('debug').hidden; }
 
 addEventListener('keydown', (e) => {
   if (e.repeat || e.metaKey || e.ctrlKey) return;
+  if (rest && (e.code === 'Space' || e.code === 'Enter')) { e.preventDefault(); rest.go(); return; }
   if (recorder) { if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); recorder.start(); } return; }
   if (e.code === 'KeyD' || e.code === 'Backquote') toggleDebug();
   else if (e.code === 'KeyP' || e.code === 'Escape') setPaused(!paused);
@@ -379,7 +409,7 @@ addEventListener('resize', resize);
 resize();
 
 const current = (now: number) => (input === 'camera' ? engine.sample(now) : pointer.sample(now));
-const SEES: Record<string, string> = { none: '👀 no hand', open: '🖐️ open hand', relaxed: '👋 hand', pinch: '🤏 pinch', fist: '✊ closed hand' };
+const SEES: Record<string, string> = { none: '👀 no hand', open: '🖐️ open hand', relaxed: '👋 hand', pinch: '🤏 pinch', fist: '✊ closed hand', blade: '🫲 edge of hand' };
 let last = performance.now(), slowFrames = 0, hud = '';
 
 function frame(now: number) {
@@ -415,30 +445,36 @@ function step(dt: number, now: number) {
   engine.carrying = game.held.length > 0;
   if (!paused) play?.events(events);
   if (input !== 'camera' && scene !== 'lesson' && scene !== 'night' && scene !== 'play' && scene !== 'record') s.present = false;
+  engine.blades = scene === 'play';
+  // A giant is worth the price of looking for the second hand.
+  tracker.two = input === 'camera' && !!game.meteors.giant;
 
   if (!paused) {
     // Without a hand the world waits: losing the camera must not lose the round.
     const lost = input === 'camera' && scene === 'night' && (!s.present || s.lostFor > 900);
     game.timeScale += ((lost ? 0.08 : 1) - game.timeScale) * Math.min(1, dt * 8);
-    game.update(dt, s, events, engine.mirror, input === 'camera' ? crop : null);
+    game.update(dt, s, events, engine.mirror, input === 'camera' ? crop : null, tracker.two ? { state: engine2.sample(now), crop: crop2 } : null);
+    rest?.update(dt, input === 'camera' ? engine.sample(now) : s);
     lesson?.update(dt, s);
     play?.update(dt, s);
     if (recorder) { const r = recorder; r.update(now, s.present, s.frame?.handed === 'Left'); if (r.done) void finishRecording(r); }
     if (lesson?.done) {
       // What the player set in the playground wins over the calibration.
       Object.assign(engine.thresholds, loadTuning());
-      if (goal === 'play') startPlayground(); else startNight();
+      if (goal === 'play') startPlayground(); else startRest();
     }
   }
+  gl.toneMappingExposure = 1.05 + Math.min(1.4, game.meteors.flash);
   game.render(gl);
 
   const playing = scene === 'night' || scene === 'over';
   $('hud').hidden = !(playing || scene === 'lesson' || scene === 'play');
   $('smash').hidden = !(input === 'touch' && (scene === 'night' || scene === 'lesson' || scene === 'play'));
   $('play').hidden = scene !== 'play' || paused;
+  $('rest').hidden = scene !== 'rest';
   $('rec').hidden = scene !== 'record' || !recorder;
   $('tools').hidden = scene === 'loading';
-  $('btnPause').hidden = scene === 'menu' || scene === 'over';
+  $('btnPause').hidden = scene === 'menu' || scene === 'over' || scene === 'rest';
   $('lesson').hidden = scene !== 'lesson' || paused;
   if (lesson) $('lessonBar').style.width = `${Math.round(lesson.progress * 100)}%`;
   document.querySelector<HTMLElement>('#hud .top')!.hidden = !playing;
@@ -470,12 +506,13 @@ function step(dt: number, now: number) {
 // ------------------------------------------------------------------ developer helpers
 
 if (import.meta.env.DEV) {
-  Object.assign(window, { god: { game, engine, tracker, pointer, camera, debug, step, startNight, startLesson, get lesson() { return lesson; }, get recorder() { return recorder; }, startRecording, get scene() { return scene; } } });
+  Object.assign(window, { god: { game, engine, engine2, tracker, pointer, camera, debug, step, startNight, startLesson, get lesson() { return lesson; }, get recorder() { return recorder; }, startRecording, get scene() { return scene; } } });
   const { MouseBot } = await import('./dev/mouseBot.ts');
   const { PLAYERS, simulateNight } = await import('./dev/sim.ts');
   const { AIM } = await import('./game/game.ts');
   const { pickCheck } = await import('./dev/pickCheck.ts');
-  Object.assign(window, { bot: new MouseBot(game, stage), simulateNight, PLAYERS, AIM, pickCheck: () => pickCheck(game) });
+  const { Still } = await import('./dev/still.ts');
+  Object.assign(window, { bot: new MouseBot(game, stage), simulateNight, PLAYERS, AIM, pickCheck: () => pickCheck(game), still: new Still(game, gl) });
   // ?fake replaces the webcam with a drawn hand, see src/dev/fakeCamera.ts
   if (new URLSearchParams(location.search).has('fake')) {
     const { FakeCamera } = await import('./dev/fakeCamera.ts');

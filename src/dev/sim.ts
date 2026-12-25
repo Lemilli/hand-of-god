@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { Game } from '../game/game.ts';
+import { buildMeteors } from '../game/waves.ts';
+import { METEOR, type Meteor } from '../game/meteors.ts';
 import type { GestureEvent, HandState } from '../input/gestures.ts';
 
 export interface Player {
@@ -25,17 +27,28 @@ const gauss = () => (Math.random() + Math.random() + Math.random() + Math.random
 /** Plays one night much faster than real time, without drawing. Used to tune the difficulty. */
 export function simulateNight(game: Game, seed: number, p: Player | null, night = 1) {
   game.startNight(seed, night);
+  const stars = buildMeteors(seed, night).length;
   const dt = 1 / 60;
-  const s: HandState = { present: true, gesture: 'open', x: 0.5, y: 0.5, vx: 0, vy: 0, metrics: null, frame: null, anchor: { x: 0, y: 0 }, lostFor: 0 };
+  const s: HandState = { present: true, gesture: 'open', x: 0.5, y: 0.5, vx: 0, vy: 0, metrics: null, frame: null, anchor: { x: 0, y: 0 }, lostFor: 0, palm: false };
   const point = (x: number, y: number, z: number) => game.screenOf(new THREE.Vector3(x, y, z));
   let wait = 2, seconds = 0, tries = 0, hits = 0;
   let plan: { to: { x: number; y: number }; from: { x: number; y: number }; t: number; type: 'pinch' | 'fist' | 'slap'; job?: { x: number; z: number } } | null = null;
   let carry: { t: number; vx: number; vy: number; job?: { x: number; z: number }; from: { x: number; y: number } } | null = null;
   const TRAVEL = 0.45;
+  let judged: Meteor | null = null, guarding = false, spot = { x: 0, y: 0 };
   while (game.mode === 'night' && seconds < 170) {
     seconds += dt;
     const events: GestureEvent[] = [];
-    if (p && carry) {
+    s.palm = false;
+    // A meteor in its last seconds comes before everything else, if the player notices it.
+    const star = p && game.meteors.list.find((m) => m.state === 'held' || (m.state === 'fall' && METEOR[m.kind].warn - m.t < 1.9));
+    if (star && star !== judged) { judged = star; guarding = Math.random() > p!.miss * 1.6; spot = point(star.x + gauss() * p!.aim, 1, star.z + gauss() * p!.aim); }
+    if (p && star && guarding && !carry) {
+      plan = null;
+      s.x += (spot.x - s.x) * Math.min(1, dt * 6); s.y += (spot.y - s.y) * Math.min(1, dt * 6);
+      s.palm = true;
+      wait = p.pause * 0.5;
+    } else if (p && carry) {
       carry.t -= dt;
       if (carry.job) {
         const to = point(carry.job.x, 1.2, carry.job.z), k = 1 - Math.max(0, carry.t) / 0.5;
@@ -79,5 +92,5 @@ export function simulateNight(game: Game, seed: number, p: Player | null, night 
     game.update(dt, s, events);
     if (carry && carry.t > 0.2 && events.length) { if (game.held.length) hits++; else { carry = null; s.gesture = 'open'; wait = p!.pause * 0.6; } }
   }
-  return { won: game.housesStanding > 0, houses: game.housesStanding, clock: Math.round(game.clock), score: game.tally.score, grabbed: tries ? hits / tries : 0 };
+  return { won: game.housesStanding > 0, houses: game.housesStanding, clock: Math.round(game.clock), score: game.tally.score, blocked: game.tally.blocked, stars: stars, grabbed: tries ? hits / tries : 0 };
 }

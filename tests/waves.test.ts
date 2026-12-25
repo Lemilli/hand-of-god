@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildNight, DAWN, outcome, stars, waveAt, WAVES } from '../src/game/waves.ts';
+import { buildMeteors, buildNight, DAWN, outcome, stars, waveAt, WAVES } from '../src/game/waves.ts';
 
 describe('night', () => {
   it('is the same for the same seed and different for another', () => {
@@ -29,6 +29,22 @@ describe('night', () => {
     for (let i = 1; i < size.length - 1; i++) expect(size[i]).toBeGreaterThan(size[i - 1]);
     expect(size[size.length - 1]).toBeLessThan(size[0] * 2.7);
     for (const s of buildNight(4, 30)) expect(s.t).toBeLessThan(DAWN - 8);
+  });
+
+  it('drops meteors one at a time, more on later nights, all before dawn', () => {
+    for (let seed = 1; seed < 40; seed++) {
+      const counts = [1, 2, 4, 8].map((n) => buildMeteors(seed, n).length);
+      expect(counts[0]).toBeGreaterThanOrEqual(1);
+      expect(counts[3]).toBeGreaterThan(counts[0]);
+      for (const night of [1, 2, 5, 12]) {
+        const m = buildMeteors(seed, night);
+        expect(m.filter((q) => q.kind === 'giant').length).toBe(night >= 5 ? 2 : night >= 2 ? 1 : 0);
+        m.forEach((q, i) => {
+          if (i) expect(q.t - m[i - 1].t).toBeGreaterThan(2);
+          expect(q.t).toBeLessThan(DAWN - 6);
+        });
+      }
+    }
   });
 
   it('lasts two to three minutes', () => {

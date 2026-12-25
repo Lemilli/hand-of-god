@@ -1,9 +1,12 @@
 import * as THREE from 'three';
+import { softDisc } from './shapes.ts';
 
 interface Bit { life: number; max: number; size: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; g: number; spin: number; drag: number }
 interface Ring { mesh: THREE.Mesh; life: number; max: number; to: number }
 
-const MAX = 500;
+const MAX = 500, MAX_GLOW = 700;
+
+interface Pool { mesh: THREE.InstancedMesh; bits: Bit[]; next: number; flat: boolean }
 
 /** Particles, expanding rings, camera shake and hit-stop. */
 export class Fx {
@@ -11,9 +14,11 @@ export class Fx {
   /** Game time multiplier from hit-stop. */
   slow = 1;
   private stop = 0;
-  private bits: Bit[] = [];
-  private next = 0;
-  private mesh: THREE.InstancedMesh;
+  /** Orientation of the camera: glowing bits are flat discs that always look at it. */
+  face = new THREE.Quaternion();
+  private solid: Pool;
+  /** Sparks and fire: bright, added to what is behind them. */
+  private glow: Pool;
   private rings: Ring[] = [];
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
@@ -23,14 +28,8 @@ export class Fx {
   private col = new THREE.Color();
 
   constructor(scene: THREE.Scene) {
-    this.mesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ roughness: 0.8, emissive: 0xffffff, emissiveIntensity: 0.06 }), MAX);
-    this.mesh.frustumCulled = false;
-    for (let i = 0; i < MAX; i++) {
-      this.bits.push({ life: 0, max: 1, size: 0, x: 0, y: -99, z: 0, vx: 0, vy: 0, vz: 0, g: 0, spin: 0, drag: 0 });
-      this.mesh.setColorAt(i, this.col.set(0xffffff));
-      this.mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0));
-    }
-    scene.add(this.mesh);
+    this.solid = this.pool(scene, new THREE.MeshStandardMaterial({ roughness: 0.8, emissive: 0xffffff, emissiveIntensity: 0.06 }), MAX, new THREE.IcosahedronGeometry(1, 1));
+    this.glow = this.pool(scene, new THREE.MeshBasicMaterial({ map: softDisc(), transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, toneMapped: false }), MAX_GLOW, new THREE.PlaneGeometry(4.4, 4.4), true);
     for (let i = 0; i < 14; i++) {
       const mesh = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }));
       mesh.visible = false;
@@ -39,16 +38,30 @@ export class Fx {
     }
   }
 
-  burst(x: number, y: number, z: number, n: number, color: THREE.ColorRepresentation | THREE.ColorRepresentation[], o: { speed?: number; up?: number; size?: number; life?: number; g?: number; drag?: number } = {}) {
+  private pool(scene: THREE.Scene, material: THREE.Material, size: number, shape: THREE.BufferGeometry, flat = false): Pool {
+    const mesh = new THREE.InstancedMesh(shape, material, size), bits: Bit[] = [];
+    mesh.frustumCulled = false;
+    for (let i = 0; i < size; i++) {
+      bits.push({ life: 0, max: 1, size: 0, x: 0, y: -99, z: 0, vx: 0, vy: 0, vz: 0, g: 0, spin: 0, drag: 0 });
+      mesh.setColorAt(i, this.col.set(0xffffff));
+      mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0));
+    }
+    scene.add(mesh);
+    if (flat) mesh.renderOrder = 9;
+    return { mesh, bits, next: 0, flat };
+  }
+
+  burst(x: number, y: number, z: number, n: number, color: THREE.ColorRepresentation | THREE.ColorRepresentation[], o: { speed?: number; up?: number; size?: number; life?: number; g?: number; drag?: number; glow?: boolean } = {}) {
+    const pool = o.glow ? this.glow : this.solid;
     const { speed = 4, up = 4, size = 0.13, life = 0.7, g = 14, drag = 0 } = o;
     for (let i = 0; i < n; i++) {
-      const k = this.next; this.next = (this.next + 1) % MAX;
+      const k = pool.next; pool.next = (pool.next + 1) % pool.bits.length;
       const a = Math.random() * 6.28, v = speed * (0.3 + Math.random() * 0.8);
-      Object.assign(this.bits[k], { life: life * (0.6 + Math.random() * 0.6), size: size * (0.5 + Math.random()), x, y, z, vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: up * (0.35 + Math.random() * 0.85), g, spin: Math.random() * 9, drag });
-      this.bits[k].max = this.bits[k].life;
-      this.mesh.setColorAt(k, this.col.set(Array.isArray(color) ? color[i % color.length] : color));
+      Object.assign(pool.bits[k], { life: life * (0.6 + Math.random() * 0.6), size: size * (0.5 + Math.random()), x, y, z, vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: up * (0.35 + Math.random() * 0.85), g, spin: Math.random() * 9, drag });
+      pool.bits[k].max = pool.bits[k].life;
+      pool.mesh.setColorAt(k, this.col.set(Array.isArray(color) ? color[i % color.length] : color));
     }
-    this.mesh.instanceColor!.needsUpdate = true;
+    pool.mesh.instanceColor!.needsUpdate = true;
   }
 
   ring(x: number, y: number, z: number, to: number, color: THREE.ColorRepresentation, life = 0.5) {
@@ -56,6 +69,11 @@ export class Fx {
     r.life = r.max = life; r.to = to;
     r.mesh.position.set(x, y, z);
     (r.mesh.material as THREE.MeshBasicMaterial).color.set(color);
+  }
+
+  /** A ball of light that is gone in a blink. */
+  flare(x: number, y: number, z: number, size: number, color: THREE.ColorRepresentation, life = 0.3) {
+    this.burst(x, y, z, 1, color, { speed: 0.01, up: 0.01, size, life, g: 0, glow: true });
   }
 
   splash(x: number, z: number, y: number, k = 1) {
@@ -74,19 +92,7 @@ export class Fx {
     this.stop = Math.max(0, this.stop - real);
     this.slow = this.stop > 0 ? 0.04 : 1;
     this.shake = Math.max(0, this.shake - real * 2.4);
-    for (let i = 0; i < MAX; i++) {
-      const b = this.bits[i];
-      if (b.life <= 0) continue;
-      b.life -= dt;
-      b.vy -= b.g * dt;
-      const d = Math.exp(-b.drag * dt);
-      b.vx *= d; b.vz *= d; b.vy *= d;
-      b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
-      const k = b.life > 0 ? b.size * Math.min(1, (b.life / b.max) * 1.8) : 0;
-      this.m.compose(this.p.set(b.x, b.y, b.z), this.q.setFromEuler(this.e.set(b.spin * b.life, b.spin, 0)), this.s.setScalar(k));
-      this.mesh.setMatrixAt(i, this.m);
-    }
-    this.mesh.instanceMatrix.needsUpdate = true;
+    for (const pool of [this.solid, this.glow]) this.move(pool, dt);
     for (const r of this.rings) {
       r.life = Math.max(0, r.life - dt);
       r.mesh.visible = r.life > 0;
@@ -94,5 +100,21 @@ export class Fx {
       r.mesh.scale.setScalar(0.2 + r.to * (1 - (1 - k) ** 2.4));
       (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - k) * 0.85;
     }
+  }
+
+  private move(pool: Pool, dt: number) {
+    for (let i = 0; i < pool.bits.length; i++) {
+      const b = pool.bits[i];
+      if (b.life <= 0) continue;
+      b.life -= dt;
+      b.vy -= b.g * dt;
+      const d = Math.exp(-b.drag * dt);
+      b.vx *= d; b.vz *= d; b.vy *= d;
+      b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      const k = b.life > 0 ? b.size * Math.min(1, (b.life / b.max) * 1.8) : 0;
+      this.m.compose(this.p.set(b.x, b.y, b.z), pool.flat ? this.face : this.q.setFromEuler(this.e.set(b.spin * b.life, b.spin, 0)), this.s.setScalar(k));
+      pool.mesh.setMatrixAt(i, this.m);
+    }
+    pool.mesh.instanceMatrix.needsUpdate = true;
   }
 }

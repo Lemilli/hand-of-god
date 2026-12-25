@@ -61,6 +61,8 @@ export interface FrameOptions extends HandPose {
   /** Rotation in the image plane, radians. */
   roll?: number;
   left?: boolean;
+  /** Turned around the forearm, radians: 1.5 shows the edge of the hand. */
+  turn?: number;
   /** Random jitter of every landmark, in palm lengths. */
   noise?: number;
   random?: () => number;
@@ -68,10 +70,12 @@ export interface FrameOptions extends HandPose {
 
 /** A complete camera result built from a pose: for tests and for the fake camera. */
 export function syntheticFrame(o: FrameOptions): HandFrame {
-  const { x = 0.5, y = 0.5, size = 0.2, aspect = 4 / 3, roll = 0, left = false, noise = 0, random = Math.random } = o;
+  const { x = 0.5, y = 0.5, size = 0.2, aspect = 4 / 3, roll = 0, left = false, turn = 0, noise = 0, random = Math.random } = o;
   const c = Math.cos(roll), s = Math.sin(roll);
   const jitter = () => (random() - 0.5) * 2 * noise;
-  const pts = poseHand(o).map((p) => {
+  const ct = Math.cos(turn), st = Math.sin(turn);
+  const pts = poseHand(o).map((q) => {
+    const p = { x: q.x * ct + q.z * st, y: q.y, z: q.z * ct - q.x * st };
     const px = (left ? -p.x : p.x) + jitter(), py = p.y + 0.75 + jitter();
     return { x: px * c - py * s, y: px * s + py * c, z: p.z + jitter() };
   });

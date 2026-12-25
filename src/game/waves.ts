@@ -50,6 +50,24 @@ export function buildNight(seed: number, night = 1): Spawn[] {
   return out.sort((a, b) => a.t - b.t);
 }
 
+export interface MeteorPlan { t: number; kind: 'small' | 'giant' }
+
+/** Falling stars of the night, sorted by time. Never two at once: there is only one main hand. */
+export function buildMeteors(seed: number, night: number): MeteorPlan[] {
+  const r = seeded(seed * 7 + 13), out: MeteorPlan[] = [];
+  if (night >= 2) out.push({ t: 121 + r() * 3, kind: 'giant' });
+  if (night >= 5) out.push({ t: 62 + r() * 5, kind: 'giant' });
+  // The first night shows two, calmly. Later they also come in the first wave.
+  const count = Math.min(9, 1 + night), from = night === 1 ? 50 : 20, to = 138;
+  for (let i = 0; i < count; i++) {
+    let t = from + ((i + 0.25 + r() * 0.5) / count) * (to - from);
+    for (const g of out) if (g.kind === 'giant' && Math.abs(g.t + 2 - t) < 12) t = t < g.t + 2 ? g.t - 10 : g.t + 14;
+    out.push({ t: Math.min(to, t), kind: 'small' });
+  }
+  out.sort((a, b) => a.t - b.t);
+  return out.filter((m, i) => m.kind === 'giant' || i === 0 || m.t - out[i - 1].t >= 5.5);
+}
+
 export function waveAt(t: number): { index: number; resting: boolean } {
   for (let i = WAVES.length - 1; i >= 0; i--) if (t >= WAVES[i].from) return { index: i, resting: i < WAVES.length - 1 && t > WAVES[i].to + 4 };
   return { index: 0, resting: true };

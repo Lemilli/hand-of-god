@@ -29,7 +29,7 @@ export class Debug {
     const rows = [`game        ${f(this.fps)} fps, ${f(this.frameMs, 1)} ms work, worst ${f(this.worstMs)} ms`, `control     ${mode}, gesture ${s.gesture}`];
     if (mode === 'camera') rows.push(
       `camera      ${cameraInfo}, ${f(q.cameraFps)} fps`,
-      `recognition ${q.running}: ${f(q.inferMs, 1)} ms (+${f(q.totalMs - q.inferMs, 1)} prep), ${f(q.resultFps)} per s`,
+      `recognition ${q.running}${q.twoHands ? ', two hands ready' : ', one hand only'}: ${f(q.inferMs, 1)} ms (+${f(q.totalMs - q.inferMs, 1)} prep), ${f(q.resultFps)} per s`,
       `delay       ${f(q.latencyMs)} ms from camera frame to game`,
       `hand        ${s.present ? `${s.frame?.handed ?? '-'}, handedness score ${f(s.frame?.score ?? 0, 2)}` : 'not visible'}`,
       `size        ${m ? f(m.size, 2) : '-'} of picture height${e.calibration ? `, calibrated ${f(e.calibration.size, 2)}` : ', not calibrated'}`,

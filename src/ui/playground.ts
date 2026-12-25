@@ -38,8 +38,8 @@ export class Playground {
     const rows = $('playRows');
     rows.replaceChildren();
     rows.hidden = !camera;
-    $('playText').textContent = camera ? 'A gesture happens when its bar reaches the line. Move a slider to make it easier or harder.'
-      : 'Imps keep coming, houses are safe. The gesture sliders need the camera.';
+    $('playText').textContent = camera ? 'A gesture happens when its bar reaches the line. Move a slider to make it easier or harder. Experiment: turn your hand with its edge to the camera and sweep.'
+      : 'Imps keep coming, houses are safe. Experiment: hold Shift to sweep with the edge of the hand. The sliders need the camera.';
     $('playLog').textContent = '';
     for (const s of SLIDERS) {
       const row = document.createElement('label'), head = document.createElement('b'), bar = document.createElement('div'), fill = document.createElement('i');
@@ -54,6 +54,8 @@ export class Playground {
       rows.append(row);
     }
     $('playReset').hidden = $('playRecord').hidden = !camera;
+    $('playMeteor').onclick = () => { if (!game.meteors.falling) game.dropStar('small'); };
+    $('playGiant').onclick = () => { if (!game.meteors.falling) game.dropStar('giant'); };
     $('playReset').onclick = () => {
       this.tuned = {};
       try { localStorage.removeItem(KEY); } catch { /* private mode */ }

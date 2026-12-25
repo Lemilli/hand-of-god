@@ -4,7 +4,8 @@ const TAP_MS = 220, TAP_PX = 14, HOLD_ALL_MS = 150;
 
 /**
  * Mouse and touch, reported with the same events as the camera hand.
- * Press and drag is a pinch. Holding the right button, or a second finger, closes the whole hand.
+ * Press and drag is a pinch. Holding on empty ground raises the open palm, the shield.
+ * Shift turns the hand on its edge. Holding the right button, or a second finger, closes the whole hand.
  * A quick tap, a quick right click, Space or the Slap button is a slap.
  */
 export class PointerInput {
@@ -19,6 +20,7 @@ export class PointerInput {
   private gesture: Gesture = 'open';
   private history: { t: number; x: number; y: number }[] = [];
   private down: { id: number; t: number; px: number; py: number; moved: boolean; all: boolean } | null = null;
+  private edge = false;
   private off = new AbortController();
 
   constructor(el: HTMLElement) {
@@ -29,7 +31,9 @@ export class PointerInput {
     addEventListener('pointerup', (e) => this.release(e), o);
     addEventListener('pointercancel', (e) => this.release(e), o);
     el.addEventListener('contextmenu', (e) => e.preventDefault(), o);
+    addEventListener('keyup', (e) => { if (e.key === 'Shift') this.edge = false; }, o);
     addEventListener('keydown', (e) => {
+      if (e.key === 'Shift') this.edge = true;
       if (e.code === 'Space' && !e.repeat && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); this.smash(); }
     }, o);
   }
@@ -92,9 +96,11 @@ export class PointerInput {
   sample(t: number): HandState {
     if (this.down?.all && this.gesture !== 'fist' && (this.down.moved || t - this.down.t > HOLD_ALL_MS)) this.closeHand();
     const v = velocity(this.history, t, 90);
+    const free = this.present && this.gesture === 'open';
     return {
-      present: this.present, gesture: this.present ? this.gesture : 'none', x: this.x, y: this.y,
+      present: this.present, gesture: this.present ? (free && this.edge ? 'blade' : this.gesture) : 'none', x: this.x, y: this.y,
       vx: v.vx, vy: v.vy, metrics: null, frame: null, anchor: { x: 0, y: 0 }, lostFor: 0,
+      palm: free && !this.edge && !!this.down && !this.down.all && (this.down.moved || t - this.down.t > HOLD_ALL_MS),
     };
   }
 

@@ -277,6 +277,30 @@ describe('slap', () => {
   });
 });
 
+describe('open palm and edge of the hand', () => {
+  it('an open or relaxed hand can hold a shield, a closed or pinching one cannot', () => {
+    const palm = (pose: object) => { const p = new Player().hold({}, 200).hold(pose, 400); return p.engine.sample(p.t).palm; };
+    expect([{}, { others: 0.3 }, { roll: 0.5 }].map(palm)).toEqual([true, true, true]);
+    expect([{ fist: 1 }, { pinch: 1 }].map(palm)).toEqual([false, false]);
+  });
+
+  it('the edge of the hand is noticed only when switched on, and does not flicker', () => {
+    const off = new Player({ noise: 0.02 }).hold({}, 300).hold({ turn: 1.5 }, 400);
+    expect(off.engine.sample(off.t).gesture).not.toBe('blade');
+    const on = new Player({ noise: 0.02 });
+    on.engine.blades = true;
+    on.hold({}, 300);
+    expect(on.engine.sample(on.t).gesture).toBe('open');
+    on.hold({ turn: 1.5 }, 200);
+    let kept = 0;
+    for (let i = 0; i < 30; i++) { on.frame({ turn: 1.35 }); if (on.engine.sample(on.t).gesture === 'blade') kept++; }
+    expect(kept).toBe(30);
+    expect(on.count('pinchStart') + on.count('fistStart') + on.count('slap')).toBe(0);
+    on.hold({}, 200);
+    expect(on.engine.sample(on.t).gesture).toBe('open');
+  });
+});
+
 describe('leaving the picture', () => {
   it('starts no new grab at the border', () => {
     const p = new Player().hold({ y: 0.6 }, 300).move({ y: 0.6 }, { y: 0.94 }, 200).hold({ y: 0.94, pinch: 1 }, 300).hold({ y: 0.95, fist: 1 }, 300);

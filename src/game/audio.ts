@@ -84,6 +84,96 @@ export class Sound {
     this.tone('triangle', f * 1.27, f * 0.46, d, 0.2, 0, 28);
     this.hiss('bandpass', 700 + power * 900, 260, 0.28 + power * 0.1, 0.35 * power, 0, 1.4);
   }
+  sweep(power: number) { if (this.ok('sweep', 0.13)) this.hiss('bandpass', 500 + power * 900, 1700, 0.2, 0.25 + power * 0.25, 0, 1.2); }
+
+  // ------------------------------------------------------------ meteors
+
+  private bell(f: number, dur: number, vol: number, delay = 0) {
+    // Struck glass: a few partials that do not line up, high ones die first.
+    [[1, 1], [2.41, 0.6], [3.93, 0.42], [5.7, 0.28], [8.1, 0.16]].forEach(([k, v], i) => this.tone('sine', f * k, f * k * 0.995, dur / (1 + i * 0.55), vol * v, delay));
+  }
+
+  meteorWarn(giant: boolean) {
+    if (!this.ok('warn', 0.3)) return;
+    if (giant) { for (let i = 0; i < 3; i++) { this.tone('sawtooth', 98, 92, 0.55, 0.16, i * 0.7); this.tone('sawtooth', 147, 138, 0.55, 0.12, i * 0.7); this.tone('sine', 49, 46, 0.6, 0.4, i * 0.7); } }
+    else for (let i = 0; i < 2; i++) this.tone('triangle', 660, 520, 0.16, 0.18, i * 0.2);
+  }
+  /** Whistle that falls in pitch, with a growing roar under it. */
+  meteorFall(sec: number, giant: boolean) {
+    if (!this.ok('fall', 0.05)) return;
+    const c = this.ctx!, t = c.currentTime, n = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), o = c.createOscillator(), og = c.createGain();
+    n.buffer = this.noiseBuf; n.loop = true;
+    f.type = 'bandpass'; f.Q.value = 0.9;
+    f.frequency.setValueAtTime(giant ? 220 : 500, t); f.frequency.exponentialRampToValueAtTime(giant ? 90 : 240, t + sec);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(giant ? 1.1 : 0.6, t + sec * 0.95); g.gain.linearRampToValueAtTime(0.0001, t + sec + 0.06);
+    o.type = giant ? 'sawtooth' : 'sine';
+    o.frequency.setValueAtTime(giant ? 190 : 2100, t); o.frequency.exponentialRampToValueAtTime(giant ? 45 : 380, t + sec);
+    og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(giant ? 0.2 : 0.09, t + sec * 0.8); og.gain.linearRampToValueAtTime(0.0001, t + sec + 0.03);
+    n.connect(f).connect(g).connect(this.out); o.connect(og).connect(this.out);
+    n.start(t); o.start(t); n.stop(t + sec + 0.1); o.stop(t + sec + 0.1);
+  }
+  shieldHit(power: number) {
+    if (!this.ok('shield', 0.08)) return;
+    this.bell(392, 1.5, 0.3 * power); this.bell(587, 1.2, 0.2 * power, 0.015); this.bell(784, 1, 0.13 * power, 0.03);
+    this.tone('sine', 120, 38, 0.5, 0.8 * power);
+    this.hiss('highpass', 3200, 7800, 0.45, 0.35 * power);
+    this.hiss('lowpass', 1600, 120, 0.3, 0.6 * power);
+  }
+  meteorHit(giant: boolean) {
+    if (!this.ok('crash', 0.08)) return;
+    const k = giant ? 1.6 : 1;
+    this.tone('sine', 110, 22, 0.9 * k, 1); this.tone('triangle', 62, 26, 0.7 * k, 0.6);
+    this.hiss('lowpass', 2600, 60, 1.3 * k, 1); this.hiss('bandpass', 500, 130, 0.8 * k, 0.6, 0.05, 0.6);
+    for (let i = 0; i < 6; i++) this.hiss('bandpass', 1400 - i * 160, 300, 0.08, 0.3, 0.18 + i * 0.09, 2.5);
+  }
+  firework(big: boolean) {
+    if (!this.ok('firework', 0.08)) return;
+    this.tone('sine', 150, 40, 0.5, big ? 0.7 : 0.4);
+    this.hiss('bandpass', 1100, 300, 0.6, big ? 0.6 : 0.35, 0, 0.6);
+    for (let i = 0; i < (big ? 14 : 6); i++) this.hiss('highpass', 5200, 8000, 0.05, 0.16, 0.2 + Math.random() * 0.9);
+  }
+  giantWin() {
+    if (!this.ok('giant', 0.5)) return;
+    this.shieldHit(1);
+    // A choir-like chord opens up.
+    [261.6, 329.6, 392, 523.3, 659.3, 784].forEach((f, i) => { this.tone('triangle', f, f, 1.9 - i * 0.12, 0.15, 0.06 + i * 0.045, 4); this.tone('sine', f / 2, f / 2, 2, 0.1, 0.06); });
+    this.hiss('bandpass', 300, 3800, 1, 0.5, 0, 0.8);
+  }
+
+  private hum: { g: GainNode; o: OscillatorNode[] } | null = null;
+  /** Soft tone of a raised shield, 0 is silent. */
+  shieldHum(v: number) {
+    if (!this.ctx || (!v && !this.hum)) return;
+    if (!this.hum) {
+      const g = this.ctx.createGain(), o = [196, 294, 393].map((f, i) => { const q = this.ctx!.createOscillator(); q.type = i ? 'sine' : 'triangle'; q.frequency.value = f; q.connect(g); q.start(); return q; });
+      g.gain.value = 0;
+      g.connect(this.out);
+      this.hum = { g, o };
+    }
+    this.hum.g.gain.setTargetAtTime(v * 0.035, this.ctx.currentTime, 0.09);
+  }
+
+  private fight: { g: GainNode; o: OscillatorNode[]; f: BiquadFilterNode } | null = null;
+  /** Wrestling with the giant: the pitch climbs with success. A negative value ends it. */
+  struggle(v: number) {
+    if (!this.ctx) return;
+    if (v < 0) {
+      if (this.fight) { const { g, o } = this.fight, t = this.ctx.currentTime; g.gain.setTargetAtTime(0, t, 0.05); o.forEach((q) => q.stop(t + 0.4)); this.fight = null; }
+      return;
+    }
+    if (!this.fight) {
+      const g = this.ctx.createGain(), f = this.ctx.createBiquadFilter(), o = [1, 1.01, 1.5].map(() => { const q = this.ctx!.createOscillator(); q.type = 'sawtooth'; q.connect(f); q.start(); return q; });
+      f.type = 'lowpass'; f.Q.value = 6;
+      g.gain.value = 0;
+      f.connect(g).connect(this.out);
+      this.fight = { g, o, f };
+    }
+    const t = this.ctx.currentTime, base = 55 * 2 ** (v * 1.7);
+    this.fight.o.forEach((q, i) => q.frequency.setTargetAtTime(base * [1, 1.01, 1.5][i], t, 0.05));
+    this.fight.f.frequency.setTargetAtTime(260 + v * 1900, t, 0.05);
+    this.fight.g.gain.setTargetAtTime(0.13, t, 0.06);
+  }
+
   cue() { if (this.ok('cue', 0.05)) this.tone('sine', 880, 880, 0.12, 0.3); }
   drop() { if (this.ok('drop', 0.05)) this.tone('sine', 260, 180, 0.08, 0.2); }
   thud(power: number) {

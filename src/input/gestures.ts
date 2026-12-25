@@ -2,7 +2,8 @@ import { clamp, type HandFrame, lerp } from './landmarks.ts';
 import { atEdge, gapOf, type HandMetrics, measureHand } from './metrics.ts';
 import { OneEuro } from './oneEuro.ts';
 
-export type Gesture = 'none' | 'open' | 'relaxed' | 'pinch' | 'fist';
+/** blade is the open hand turned with its edge to the camera, like raising a hand at school. */
+export type Gesture = 'none' | 'open' | 'relaxed' | 'pinch' | 'fist' | 'blade';
 
 /**
  * pinch: two fingertips together hold one creature.
@@ -120,6 +121,8 @@ export interface HandState {
   anchor: { x: number; y: number };
   /** ms since the last frame with a hand. */
   lostFor: number;
+  /** The palm is open on purpose: it can hold a shield. */
+  palm: boolean;
 }
 
 /**
@@ -133,6 +136,8 @@ export class HandEngine {
   events: GestureEvent[] = [];
   /** The game says whether something is held: then a lost hand gets more patience. */
   carrying = false;
+  /** The edge-of-hand gesture is an experiment, so it has to be switched on. */
+  blades = false;
   /** Live values for the playground: 1 means the gesture happens. */
   meters = { letGo: 0, closed: 0, slap: 0 };
 
@@ -165,7 +170,7 @@ export class HandEngine {
   private slapReadyAt = 0;
   private gripEndedAt = -1e9;
   private fistEndedAt = -1e9;
-  private pendingSince: Partial<Record<'pinch' | 'fist' | 'release' | 'unfist', number>> = {};
+  private pendingSince: Partial<Record<'pinch' | 'fist' | 'release' | 'unfist' | 'blade', number>> = {};
   private jump: Sample | null = null;
   private autoSize = 0;
   private anchor = { x: 0.5, y: 0.5 };
@@ -308,6 +313,11 @@ export class HandEngine {
       return;
     }
     this.slap(t, false);
+    // The palm looks thin from its edge. Two limits, so it does not flicker between them.
+    if (this.blades && !quiet && held('blade', m.width < (this.state === 'blade' ? 0.5 : 0.36) && m.fist < 0.35 && m.curls[1] < 0.5, this.state === 'blade')) {
+      this.state = 'blade';
+      return;
+    }
     const flat = Math.max(...m.curls) < 0.35 && m.pinchGap > th.pinchStart + 0.2;
     this.state = flat ? 'open' : 'relaxed';
   }
@@ -411,6 +421,7 @@ export class HandEngine {
       vx: this.vx, vy: this.vy,
       metrics: this.metrics, frame: this.frame, anchor: this.anchor,
       lostFor: this.present ? age : Infinity,
+      palm: this.present && (this.state === 'open' || this.state === 'relaxed') && !!this.metrics && looseOpen(this.metrics, this.thresholds),
     };
   }
 

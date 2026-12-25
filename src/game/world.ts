@@ -32,6 +32,8 @@ const HOUSES: [number, number, number, number, number][] = [
 export const REPAIR_REACH = 2;
 export const TOWER = { x: 1, z: 4.2, top: 2.3, r: 0.9 };
 
+const RED = new THREE.Color(0xff4a22);
+
 export class World {
   scene = new THREE.Scene();
   houses: House[] = [];
@@ -41,6 +43,8 @@ export class World {
     time: { value: 0 }, shallow: { value: new THREE.Color() }, deep: { value: new THREE.Color() },
     foam: { value: new THREE.Color() }, shore: { value: SHORE }, haze: { value: new THREE.Color() },
   };
+  /** 0..1, a giant is coming: the whole world turns red. */
+  menace = 0;
   private towerCall!: THREE.Mesh;
   private windowMat = new THREE.MeshBasicMaterial({ color: 0xffc65c });
 
@@ -243,6 +247,12 @@ export class World {
     this.seaU.haze.value.copy(c(0xf5b98a, 0x1c3266));
     this.scene.background = this.seaU.haze.value;
     this.windowMat.color.set(0xffc65c).multiplyScalar(0.7 + night * 0.9);
+    if (this.menace > 0.01) {
+      this.sun.color.lerp(RED, this.menace * 0.6);
+      this.hemi.color.lerp(RED, this.menace * 0.45);
+      this.seaU.haze.value.lerp(RED, this.menace * 0.35);
+      this.seaU.shallow.value.lerp(RED, this.menace * 0.22);
+    }
   }
 
   resetHouses() {

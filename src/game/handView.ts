@@ -5,7 +5,7 @@ import type { Crop } from '../input/processor.ts';
 import { poseHand } from '../input/syntheticHand.ts';
 import { HandModel } from './handModel.ts';
 import { HandPhoto } from './handPhoto.ts';
-import { ball, merge, piece } from './shapes.ts';
+import { ball, merge, piece, softDisc } from './shapes.ts';
 
 /** Palm length in world units: a villager is about 1 unit tall. */
 const PALM = 2.05;
@@ -30,6 +30,7 @@ export class HandView {
   private photo = new HandPhoto();
   private hasPhoto = false;
   private frame = new THREE.Group();
+  private haloPivot = new THREE.Group();
   private cloud: THREE.Group;
   private shadowPivot = new THREE.Group();
   private marker: THREE.Mesh;
@@ -39,9 +40,14 @@ export class HandView {
   private pts: Pt[] | null = null;
   private pose = { fist: 0, pinch: 0 };
   private size = 0;
+  private turn = 0;
   /** Slides the picture so that closed fingertips sit exactly on the held creature. */
   private slide = { x: 0, y: 0 };
   private fade = 0;
+  private minor: boolean;
+  private shine = 0;
+  private aura = new THREE.PointLight(0xffc860, 0, 12, 1.5);
+  private halo: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private lock = 0;
   private lockAt = new THREE.Vector3();
   private tmp = new THREE.Vector3();
@@ -51,7 +57,9 @@ export class HandView {
   private fill = new THREE.HemisphereLight(0xffffff, 0x8a7a9c, 0.75);
   private tint = new THREE.Color(1, 1, 1);
 
-  constructor(world: THREE.Scene) {
+  /** @param minor the second hand: no rings of its own */
+  constructor(world: THREE.Scene, minor = false) {
+    this.minor = minor;
     this.cloud = new THREE.Group();
     const puff = merge([
       piece(ball(0.27), 0xffffff, { at: [0, 0, 0.05] }), piece(ball(0.2), 0xffffff, { at: [-0.25, 0.03, 0.08] }), piece(ball(0.2), 0xffffff, { at: [0.25, 0.02, 0.08] }),
@@ -61,12 +69,21 @@ export class HandView {
     this.key.position.set(-3, 9, 7);
     this.overlay.add(this.key, this.fill, this.frame);
     this.frame.add(this.model.group, this.cloud);
+    // Soft disc of light behind the hand.
+    this.halo = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: softDisc(), color: 0xffc860, transparent: true, opacity: 0, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    this.halo.renderOrder = -1;
+    this.halo.position.set(0.1, -0.35, -0.3);
+    this.photoScene.add(this.haloPivot);
+    this.haloPivot.add(this.halo);
+    this.aura.position.set(0, 0, 1.2);
+    this.frame.add(this.aura);
     this.photoScene.add(this.photo.mesh);
     this.shadowPivot.add(this.model.shadow);
     this.marker = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.86, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false, toneMapped: false }));
     this.dot = new THREE.Mesh(new THREE.CircleGeometry(0.13, 20).rotateX(-Math.PI / 2), this.marker.material as THREE.Material);
     this.zone = new THREE.Mesh(new THREE.RingGeometry(0.965, 1, 72).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3, depthTest: false, depthWrite: false, toneMapped: false }));
     this.zone.scale.setScalar(GRAB_RADIUS);
+    if (minor) this.marker.visible = this.dot.visible = this.zone.visible = false;
     this.marker.renderOrder = this.dot.renderOrder = this.zone.renderOrder = 6;
     world.add(this.shadowPivot, this.marker, this.dot, this.zone);
   }
@@ -120,7 +137,11 @@ export class HandView {
       this.pose.pinch += ((s.gesture === 'pinch' ? 1 : s.gesture === 'fist' || slamming ? 0 : active ? 0.5 : 0.3) - this.pose.pinch) * k;
       const raw = poseHand({ ...this.pose, spread: 0.6 });
       // The mouse hand leans, so the palm does not cover what is being held.
-      const roll = -0.62, c = Math.cos(roll), n = Math.sin(roll);
+      const roll = -0.62 * (1 - this.turn / 1.45), c = Math.cos(roll), n = Math.sin(roll);
+      // The edge of the hand: the same pose, turned around the forearm.
+      this.turn += ((s.gesture === 'blade' ? 1.45 : 0) - this.turn) * k;
+      const ct = Math.cos(this.turn), st = Math.sin(this.turn);
+      if (this.turn > 0.01) for (const p of raw) { const x = p.x * ct + p.z * st; p.z = -p.x * st + p.z * ct; p.x = x; }
       const cx = (raw[4].x + raw[8].x) / 2, cy = (raw[4].y + raw[8].y) / 2, cz = (raw[4].z + raw[8].z) / 2;
       this.pts = raw.map((p) => {
         const x = -(p.x - cx), y = -(p.y - cy);
@@ -133,7 +154,7 @@ export class HandView {
     const usePhoto = this.look === 'photo' && !this.tooDark && this.hasPhoto && !!s.frame && !!crop;
     this.model.group.visible = !usePhoto;
     this.photo.mesh.visible = usePhoto;
-    this.photo.setLook(this.tint, slamming ? 0.15 : 0);
+    this.photo.setLook(this.tint, (slamming ? 0.15 : 0) + this.shine * 0.35);
     const scale = PALM * this.fade;
     for (const g of [this.frame, this.photo.mesh]) {
       g.visible = g.visible && this.fade > 0.02;
@@ -142,13 +163,17 @@ export class HandView {
       g.scale.set(scale / squash, scale * squash, scale);
     }
     this.frame.visible = this.fade > 0.02;
+    this.haloPivot.position.copy(this.frame.position);
+    this.haloPivot.quaternion.copy(this.frame.quaternion);
+    this.haloPivot.scale.copy(this.frame.scale);
     const w = pts[0], mid = pts[9], len = Math.hypot(w.x - mid.x, w.y - mid.y) || 1;
     this.cloud.position.set(w.x + ((w.x - mid.x) / len) * 0.16, w.y + ((w.y - mid.y) / len) * 0.16, w.z + 0.05);
     this.cloud.rotation.z = Math.atan2(mid.y - w.y, mid.x - w.x) - Math.PI / 2;
 
     // Shadow and ring right below the fingers: this is where things land.
     const gx = slamming ? this.grip.x : ground.x, gz = slamming ? this.grip.z : ground.z;
-    this.shadowPivot.visible = this.marker.visible = this.dot.visible = this.fade > 0.3;
+    this.shadowPivot.visible = this.fade > 0.3;
+    this.marker.visible = this.dot.visible = this.fade > 0.3 && !this.minor;
     this.shadowPivot.position.set(gx, 0.035, gz);
     this.shadowPivot.rotation.set(-Math.PI / 2, 0, 0);
     this.shadowPivot.scale.set(PALM * 0.8, PALM * 0.8, 0.0001);
@@ -167,6 +192,27 @@ export class HandView {
     (this.zone.material as THREE.MeshBasicMaterial).opacity = 0.28 + closing * 0.6;
     (this.zone.material as THREE.MeshBasicMaterial).color.set(closing > 0.5 ? 0xffd94a : 0xffffff);
     (this.marker.material as THREE.MeshBasicMaterial).color.set(active || held ? 0xffd94a : 0xffffff);
+  }
+
+  get shown() { return this.fade > 0.02; }
+
+  /** Fades out without a hand to follow. */
+  hide(dt: number) {
+    this.fade = Math.max(0, this.fade - dt * 8);
+    const scale = PALM * this.fade;
+    for (const g of [this.frame, this.photo.mesh]) { g.scale.setScalar(Math.max(1e-4, scale)); g.visible = g.visible && this.fade > 0.02; }
+    if (this.fade < 0.3) this.shadowPivot.visible = false;
+    this.pts = null;
+  }
+
+  /** Golden light on the hand that holds a shield. */
+  glow(on: number, dt: number) {
+    this.shine += (on - this.shine) * Math.min(1, dt * 10);
+    this.model.flash(this.shine * 0.75);
+    this.aura.intensity = this.shine * 5;
+    this.halo.material.opacity = this.shine * 0.55;
+    this.halo.scale.setScalar(2.6 + Math.sin(performance.now() * 0.009) * 0.12);
+    this.halo.visible = this.shine > 0.02;
   }
 
   reset() { this.pts = null; this.size = 0; }

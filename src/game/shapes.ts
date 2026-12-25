@@ -35,3 +35,14 @@ export function gable(w: number, h: number, d: number) {
 
 export const painted = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: false });
 export const paintedFlat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
+
+/** White dot that fades to nothing: for glows and sparks. */
+export function softDisc() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!, r = g.createRadialGradient(64, 64, 4, 64, 64, 64);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.35, 'rgba(255,255,255,.45)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r;
+  g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}

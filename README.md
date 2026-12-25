@@ -40,11 +40,18 @@ If the page does not open, check that the computer's firewall allows Node.js, an
 | Grab one | Pinch thumb and index finger | Hold the left button | Hold a finger |
 | Grab everyone in the big circle | Close the whole hand | Hold the right button | Add a second finger |
 | Throw | Swing and part the fingers a little | Let go while moving | Let go while moving |
+| Shield against meteors | Hold the open palm under it, both palms for a giant | Hold the button on the circle | Hold a finger on the circle |
 | Slap | Push the open palm towards the camera, fast | Quick right click, Space or a quick click | Tap, or the red button |
 
 Green rings show where a carried villager is useful. On the tower they throw rocks. In the ring of a damaged house they become a builder: they repair it and then run to the next damaged house by themselves.
 
-The yellow ring sits on whoever a pinch would take, and that enemy freezes in fear, so there is no need to aim exactly. Every night you survive makes the next one harder. The night number is remembered on this device.
+The yellow ring sits on whoever a pinch would take, and that enemy freezes in fear, so there is no need to aim exactly. **Meteors.** A red circle shows where one will land. An open palm above it raises a shield. A slap in the last half second is a perfect hit and knocks it into the sky. From night 2 there is a giant: hold it with both palms and push it back, which also blows every enemy off the island. One palm works too, but takes much longer.
+
+**Rest.** Between nights the village waits in the sun. The night never starts by itself: press Space, or raise an open palm.
+
+**Experiment, only in the Playground:** turn your hand with its edge to the camera, like raising a hand at school, and sweep everyone away. With a mouse hold Shift.
+
+Every night you survive makes the next one harder. The night number is remembered on this device.
 
 **Playground** (main menu or pause) has no timer and no losing. With a camera it shows live bars for each gesture and sliders to make them easier or harder. The sliders are remembered on this device.
 
@@ -64,7 +71,7 @@ runs the new code over every saved recording and prints the same score. It also 
 
 ## Privacy
 
-Recognition runs on the device with [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker/web_js) (Apache-2.0). The model and the runtime are served by the game itself. Video is never saved or sent. "Record my gestures" and "Record points" save only 21 points per frame, only when you press them, and only on this computer.
+The second hand is looked for only while a giant falls, because it doubles the work. Recognition runs on the device with [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker/web_js) (Apache-2.0). The model and the runtime are served by the game itself. Video is never saved or sent. "Record my gestures" and "Record points" save only 21 points per frame, only when you press them, and only on this computer.
 
 ## How recognition is made steady
 

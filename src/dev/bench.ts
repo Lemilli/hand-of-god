@@ -159,6 +159,57 @@ async function playScript(light = 0.35, noise = 0.03, look: Partial<FakePose> = 
   return { rec, score: scoreRecording(rec) };
 }
 
+/** Cost of looking for two hands, with one and with two in the picture. */
+async function twoHands() {
+  const rows: string[] = [];
+  for (const hands of [1, 2]) {
+    const p = await HandProcessor.create('/', 'GPU', hands);
+    for (const second of [false, true]) {
+      let t = 100, ms = 0, n = 0, found = 0;
+      for (let i = 0; i < 60; i++) {
+        Object.assign(cam.pose, { fist: 0, pinch: 0, others: 0, light: 0.6, noise: 0.02, x: 0.27 + Math.sin(i / 9) * 0.03, y: 0.5, roll: 0, size: 0.17, tilt: 0, turn: 0, second });
+        cam.draw();
+        const bmp = await createImageBitmap(cam.canvas);
+        const r = p.process(bmp, 640, 480, (t += 33), false);
+        bmp.close();
+        if (i < 15) continue;
+        n++; ms += r.totalMs; found += (r.frame ? 1 : 0) + (r.second ? 1 : 0);
+      }
+      rows.push(`looking for ${hands}, ${second ? 2 : 1} in the picture: ${(ms / n).toFixed(1)} ms, found ${(found / n).toFixed(2)}`);
+    }
+    p.close();
+  }
+  cam.pose.second = false;
+  return rows;
+}
+
+/** How the hand reads while it turns around the forearm, from the palm to its edge. */
+async function edgeOn() {
+  const p = await HandProcessor.create('/', 'GPU');
+  const rows: string[] = [];
+  let t = 100;
+  for (const pose of [{ fist: 0, pinch: 0 }, { fist: 1, pinch: 0 }, { fist: 0, pinch: 1 }]) {
+    for (const turn of [0, 0.4, 0.8, 1.1, 1.35, 1.57, -0.8, -1.35, -1.57]) {
+      const v: number[][] = [];
+      for (let i = 0; i < 24; i++) {
+        Object.assign(cam.pose, { ...pose, others: 0, light: 0.6, noise: 0.02, x: 0.5 + Math.sin(i / 5) * 0.06, y: 0.5, roll: 0, size: 0.2, tilt: 0, turn, second: false });
+        cam.draw();
+        const bmp = await createImageBitmap(cam.canvas);
+        const r = p.process(bmp, 640, 480, (t += 33), false);
+        bmp.close();
+        if (i < 8 || !r.frame) continue;
+        const { lm, aspect } = r.frame, m = measureHand(r.frame), d = (a: number, b: number) => Math.hypot((lm[a].x - lm[b].x) * aspect, lm[a].y - lm[b].y);
+        v.push([d(5, 17) / d(0, 9), Math.max(...m.curls), m.fist, m.pinchGap]);
+      }
+      const avg = (k: number) => (v.length ? (v.reduce((a, r) => a + r[k], 0) / v.length).toFixed(2) : '-');
+      rows.push(`${pose.fist ? 'fist' : pose.pinch ? 'pinch' : 'open'} turn ${turn}: seen ${v.length}/16, width ${avg(0)}, max curl ${avg(1)}, fist ${avg(2)}, gap ${avg(3)}`);
+    }
+  }
+  p.close();
+  cam.pose.turn = 0;
+  return rows;
+}
+
 async function speed(thread: 'worker' | 'page', delegate: Delegate) {
   Object.assign(cam.pose, { ...POSES.open, light: 1, noise: 0.01, x: 0.5, y: 0.5, roll: 0 });
   const tr = new Tracker();
@@ -188,5 +239,5 @@ async function speed(thread: 'worker' | 'page', delegate: Delegate) {
   return r;
 }
 
-Object.assign(window, { bench: { cam, accuracy, openings, strikes, perform: playScript, speed, HandProcessor, measureHand } });
+Object.assign(window, { bench: { cam, accuracy, openings, strikes, twoHands, edgeOn, perform: playScript, speed, HandProcessor, measureHand } });
 log('ready');

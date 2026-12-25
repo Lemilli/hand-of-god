@@ -12,6 +12,10 @@ export interface FakePose {
   others?: number;
   /** Palm leaning to the camera, radians. */
   tilt?: number;
+  /** Turned around the forearm, radians. 1.57 shows the edge of the hand. */
+  turn?: number;
+  /** Show a second, mirrored hand on the other side of the picture. */
+  second?: boolean;
 }
 
 /**
@@ -56,9 +60,20 @@ export class FakeCamera {
     this.hand.update(poseHand(p).map((q) => ({ x: p.left ? -q.x : q.x, y: -q.y, z: -q.z })));
     this.pivot.visible = p.visible;
     this.pivot.scale.setScalar(p.size);
-    this.pivot.rotation.set(p.tilt ?? 0, 0, -p.roll);
+    this.pivot.rotation.set(p.tilt ?? 0, p.turn ?? 0, -p.roll);
     this.pivot.position.set((p.x - 0.5) * (4 / 3) - Math.sin(p.roll) * 0.75 * p.size, 0.5 - p.y - Math.cos(p.roll) * 0.75 * p.size, 0);
+    this.gl.autoClear = true;
     this.gl.render(this.scene, this.cam);
+    if (p.second) {
+      // The same hand once more, mirrored to the other half.
+      this.hand.update(poseHand(p).map((q) => ({ x: p.left ? q.x : -q.x, y: -q.y, z: -q.z })));
+      this.pivot.position.x *= -1;
+      this.gl.autoClear = false;
+      const bg = this.scene.background;
+      this.scene.background = null;
+      this.gl.render(this.scene, this.cam);
+      this.scene.background = bg;
+    }
     c.globalCompositeOperation = 'copy'; c.globalAlpha = 1;
     c.drawImage(this.gl.domElement, 0, 0);
     if (p.light < 1) {

@@ -5,6 +5,8 @@ export interface HandMetrics {
   size: number;
   /** Size averaged with the spread of all palm points: steadier, for watching how fast the hand grows. */
   spread: number;
+  /** Palm width by palm length: about 0.7 from the front, below 0.36 when the hand shows its edge. */
+  width: number;
   /** Thumb-to-finger gap in palm lengths. About 0.2 touching, above 0.9 open. */
   pinchGap: number;
   /** The same gap for index and middle finger, seen in the picture (flat) and in 3D (deep). */
@@ -62,7 +64,7 @@ export function measureHand(f: HandFrame): HandMetrics {
   const cx = px / PALM.length, cy = py / PALM.length;
   const spread = Math.sqrt(PALM.reduce((a: number, i) => a + ((lm[i].x - cx) * aspect) ** 2 + (lm[i].y - cy) ** 2, 0) / PALM.length);
   return {
-    size, spread: Math.sqrt(size * spread * 1.9), pinchGap, gaps, fist: clamp01(fist), curls, bend,
+    size, width: d2(lm[5], lm[17]) / Math.max(1e-4, d2(lm[0], lm[9])), spread: Math.sqrt(size * spread * 1.9), pinchGap, gaps, fist: clamp01(fist), curls, bend,
     palm: { x: px / PALM.length, y: py / PALM.length },
     pinchPoint: {
       x: lerp(lm[THUMB_TIP].x, lm[INDEX_TIP].x, 0.5),

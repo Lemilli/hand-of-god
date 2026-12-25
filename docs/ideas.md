@@ -52,7 +52,7 @@ Google's ready-made Gesture Recognizer knows still poses only (fist, open palm, 
 
 ### Gestures
 
-- **Open palm as a shield from meteors.** Left out on purpose until pinch and fist are proven on real cameras. The engine already reports an open palm.
+- **Edge of the hand as a broom.** In the Playground as an experiment. The model sees the edge only when the hand turns one way, not the other. Decide after a test on real hands whether it joins the nights.
 - Flick a finger to shoot one imp. Rub the palm to put out a fire. Wave to make wind for boats.
 - Only add a gesture if it is big, obvious and cannot be confused with a pinch or a fist.
 

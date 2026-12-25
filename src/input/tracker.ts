@@ -13,6 +13,8 @@ export interface TrackerStats {
   framesWithHand: number;
   skipped: number;
   lastError: string;
+  /** The recogniser for two hands is ready. */
+  twoHands: boolean;
 }
 
 const smooth = (old: number, now: number) => (old ? old + (now - old) * 0.1 : now);
@@ -27,10 +29,12 @@ const START_TIMEOUT = 20000;
 export class Tracker {
   onResult: ((r: ProcessResult, t: number) => void) | null = null;
   wantCrop = true;
+  /** Look for a second hand. Costs about twice the time, so only while it is needed. */
+  two = false;
   brighten = true;
   stats: TrackerStats = {
     running: 'not started', cameraFps: 0, resultFps: 0, inferMs: 0, totalMs: 0, latencyMs: 0,
-    frames: 0, framesWithHand: 0, skipped: 0, lastError: '',
+    frames: 0, framesWithHand: 0, skipped: 0, lastError: '', twoHands: false,
   };
   private worker: Worker | null = null;
   private local: HandProcessor | null = null;
@@ -56,10 +60,16 @@ export class Tracker {
     ] as const;
     for (const { thread, delegate } of plan) {
       try {
-        if (thread === 'worker') this.worker = await startWorker(base, delegate);
+        if (thread === 'worker') {
+          const { worker, twoHands, note } = await startWorker(base, delegate);
+          this.worker = worker;
+          this.stats.twoHands = twoHands;
+          if (note) this.stats.lastError = `two hands: ${note}`;
+        }
         else {
           const { HandProcessor } = await import('./processor.ts');
-          this.local = await HandProcessor.create(base, delegate);
+          this.local = await HandProcessor.create(base, delegate, 1, true);
+          this.stats.twoHands = this.local.twoHands;
         }
         this.stats.running = `${thread}, ${delegate}`;
         if (this.worker) this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
@@ -92,7 +102,7 @@ export class Tracker {
   private deliver(result: ProcessResult, t: number) {
     this.busy = false;
     this.errors = 0;
-    if (!this.video) { result.crop?.close(); return; }
+    if (!this.video) { result.crop?.close(); result.second?.crop?.close(); return; }
     const now = performance.now(), s = this.stats;
     s.inferMs = smooth(s.inferMs, result.inferMs);
     s.totalMs = smooth(s.totalMs, result.totalMs);
@@ -138,11 +148,11 @@ export class Tracker {
     try {
       if (this.worker) {
         const image = await createImageBitmap(video);
-        const msg: ToWorker = { type: 'frame', image, t, wantCrop: this.wantCrop, brighten: this.brighten };
+        const msg: ToWorker = { type: 'frame', image, t, wantCrop: this.wantCrop, brighten: this.brighten, two: this.two };
         this.worker.postMessage(msg, [image]);
       } else if (this.local) {
         this.local.brighten = this.brighten;
-        this.deliver(this.local.process(video, video.videoWidth, video.videoHeight, t, this.wantCrop), t);
+        this.deliver(this.local.process(video, video.videoWidth, video.videoHeight, t, this.wantCrop, this.two), t);
       } else this.busy = false;
     } catch (e) {
       this.busy = false;
@@ -151,17 +161,17 @@ export class Tracker {
   }
 }
 
-function startWorker(base: string, delegate: Delegate): Promise<Worker> {
+function startWorker(base: string, delegate: Delegate): Promise<{ worker: Worker; twoHands: boolean; note: string }> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./tracker.worker.ts', import.meta.url), { type: 'module' });
     const fail = (why: string) => { clearTimeout(timer); worker.terminate(); reject(new Error(why)); };
     const timer = setTimeout(() => fail('timed out'), START_TIMEOUT);
     worker.onerror = (e) => fail(e.message || 'worker failed to load');
     worker.onmessage = (e: MessageEvent<FromWorker>) => {
-      if (e.data.type === 'ready') { clearTimeout(timer); worker.onerror = null; resolve(worker); }
+      if (e.data.type === 'ready') { clearTimeout(timer); worker.onerror = null; resolve({ worker, twoHands: e.data.twoHands, note: e.data.note }); }
       else if (e.data.type === 'error') fail(e.data.message);
     };
-    const init: ToWorker = { type: 'init', base, delegate };
+    const init: ToWorker = { type: 'init', base, delegate, pair: true };
     worker.postMessage(init);
   });
 }

@@ -6,7 +6,8 @@ import { Sound } from './audio.ts';
 import { Creature, type Kind } from './creature.ts';
 import { Fx } from './fx.ts';
 import { GRAB_RADIUS, HandView, SLAM_FALL } from './handView.ts';
-import { buildNight, DAWN, nightHit, nightSpeed, outcome, type Spawn, stars, waveAt } from './waves.ts';
+import { type MeteorKind, Meteors } from './meteors.ts';
+import { buildMeteors, buildNight, DAWN, type MeteorPlan, nightHit, nightSpeed, outcome, type Spawn, stars, waveAt } from './waves.ts';
 import { groundY, type House, ISLAND, REPAIR_REACH, SHORE, TOWER, World } from './world.ts';
 
 const STEP = 1 / 60;
@@ -25,13 +26,23 @@ const POINTS: Record<Kind, number> = { villager: 0, grunt: 10, runner: 15, brute
 export type GameNews =
   | { type: 'bunch'; count: number }
   | { type: 'lift' | 'guard' | 'repair' | 'splash' | 'squash'; enemy: boolean }
+  | { type: 'meteor'; giant: boolean }
+  | { type: 'block'; giant: boolean; perfect: boolean }
+  | { type: 'crash'; giant: boolean }
+  | { type: 'sweep'; count: number }
   | { type: 'wave'; index: number }
   | { type: 'rest' }
   | { type: 'houseLost'; left: number }
   | { type: 'over'; won: boolean; stars: number };
 
-export interface Tally { score: number; splashed: number; squashed: number; bowled: number; longest: number; bestCombo: number }
-const zero = (): Tally => ({ score: 0, splashed: 0, squashed: 0, bowled: 0, longest: 0, bestCombo: 0 });
+export interface Tally { score: number; splashed: number; squashed: number; bowled: number; longest: number; bestCombo: number; blocked: number }
+const zero = (): Tally => ({ score: 0, splashed: 0, squashed: 0, bowled: 0, longest: 0, bestCombo: 0, blocked: 0 });
+
+/** The hand turned on its edge works like a broom: length on the ground, and the speed it needs. */
+const BROOM = { half: 2, reach: 0.75, speed: 4 };
+
+/** A second hand, only there while a giant meteor falls. */
+export interface OtherHand { state: HandState; crop: Crop | null }
 
 interface Rock { mesh: THREE.Mesh; from: THREE.Vector3; target: Creature; age: number }
 
@@ -42,12 +53,19 @@ export class Game {
   fx: Fx;
   sound = new Sound();
   hand: HandView;
+  otherHand: HandView;
+  meteors: Meteors;
   camera = new THREE.PerspectiveCamera(30, 1, 1, 260);
   creatures: Creature[] = [];
   clock = 0;
   tally = zero();
   onNews: ((n: GameNews) => void) | null = null;
   onPopup: ((text: string, at: THREE.Vector3, kind: 'good' | 'big' | 'bad' | 'info') => void) | null = null;
+  /** A target circle is under this point: a press there raises the shield. */
+  underMeteor(x: number, y: number): MeteorKind | null {
+    const p = this.at(x, y, HOVER, new THREE.Vector3());
+    return this.meteors.threat(p.x, p.z)?.kind ?? null;
+  }
   /** Bigger for the camera hand and for fingers, smaller for the exact mouse. */
   reach = 1.35;
   candidate: Creature | null = null;
@@ -59,6 +77,9 @@ export class Game {
   timeScale = 1;
   private physics: RAPIER.World;
   private houseBodies: RAPIER.Collider[] = [];
+  private stars: MeteorPlan[] = [];
+  private nextStar = 0;
+  private swept = { n: 0, until: 0 };
   private night: Spawn[] = [];
   private spawned = 0;
   private lastWave = -1;
@@ -82,6 +103,7 @@ export class Game {
   private lookAt = new THREE.Vector3(0, 0, 0.4);
   private tmp = new THREE.Vector3();
   private grip = new THREE.Vector3(0, HOVER, 0);
+  private otherGrip = new THREE.Vector3();
   private ground = new THREE.Vector3();
   private lift = 0;
   private lastGrip = new THREE.Vector3();
@@ -92,6 +114,23 @@ export class Game {
   private constructor() {
     this.fx = new Fx(this.world.scene);
     this.hand = new HandView(this.world.scene);
+    this.otherHand = new HandView(this.world.scene, true);
+    this.meteors = new Meteors(this.world.scene, this.fx, this.sound, {
+      hit: (m, r) => this.meteorHit(m, r),
+      blocked: (m, perfect) => {
+        this.tally.blocked++;
+        this.tally.score += perfect ? 60 : 30;
+        this.onPopup?.(perfect ? 'PERFECT!' : 'BLOCKED!', new THREE.Vector3(m.x, 3.4, m.z), 'big');
+        this.onNews?.({ type: 'block', giant: false, perfect });
+      },
+      flung: (m, two) => {
+        this.tally.blocked++;
+        this.tally.score += 200;
+        this.onPopup?.(two ? 'GODLIKE PUSH!' : 'PUSHED BACK!', new THREE.Vector3(m.x, 5, m.z), 'big');
+        this.shockwave(m.x, m.z);
+        this.onNews?.({ type: 'block', giant: true, perfect: two });
+      },
+    });
     this.physics = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
     this.physics.timestep = STEP;
     const pts: number[] = [];
@@ -121,6 +160,7 @@ export class Game {
     this.mode = 'night';
     this.nightNumber = number;
     this.night = buildNight(seed, number);
+    this.stars = buildMeteors(seed, number);
   }
 
   private reset() {
@@ -131,6 +171,8 @@ export class Game {
     this.candidate = null;
     for (const r of this.rocks) this.world.scene.remove(r.mesh);
     this.rocks = []; this.slams = [];
+    this.meteors.clear();
+    this.world.menace = this.nextStar = 0;
     this.world.resetHouses();
     this.houseBodies.forEach((b) => b.setEnabled(true));
     this.clock = this.spawned = this.combo = 0;
@@ -203,7 +245,7 @@ export class Game {
     return { x: (this.tmp.x + 1) / 2, y: (1 - this.tmp.y) / 2 };
   }
 
-  update(real: number, s: HandState, events: GestureEvent[], mirror = true, crop: Crop | null = null) {
+  update(real: number, s: HandState, events: GestureEvent[], mirror = true, crop: Crop | null = null, other: OtherHand | null = null) {
     const cam = this.camera;
     cam.position.copy(this.camBase);
     cam.lookAt(this.lookAt);
@@ -213,7 +255,8 @@ export class Game {
     this.handSpeed = Math.hypot(s.vx, s.vy);
     for (const e of events) this.handle(e);
 
-    const dt = real * this.timeScale * this.fx.slow;
+    // While a giant hangs on the shield the rest of the world crawls: this moment is about the hands.
+    const dt = real * this.timeScale * this.fx.slow * (this.meteors.giant?.state === 'held' ? 0.3 : 1);
     this.time += dt;
     this.slamReady = Math.max(0, this.slamReady - real);
     this.lift += ((this.held.length ? 1 : 0) - this.lift) * Math.min(1, real * 10);
@@ -242,16 +285,31 @@ export class Game {
     this.acc = Math.min(this.acc + dt, STEP * 4);
     while (this.acc >= STEP) { this.acc -= STEP; this.physics.step(); this.afterStep(); }
 
+    if (s.gesture === 'blade' && !this.held.length) this.sweep(real);
     for (const c of [...this.creatures]) this.live(c, dt);
     this.crowd();
     this.moveRocks(dt);
     this.heldMotion(real);
     this.world.update(dt, cam);
     for (const h of this.world.houses) if (h.hp > 0 && h.hp < h.maxHp * 0.6 && Math.random() < dt * 5) this.fx.smoke(h.x, 2.1, h.z);
+    const palms = s.palm && !this.held.length ? [{ x: this.grip.x, z: this.grip.z }] : [];
+    if (other?.state.present) {
+      this.at(other.state.x, other.state.y, HOVER, this.otherGrip);
+      if (other.state.palm) palms.push({ x: this.otherGrip.x, z: this.otherGrip.z });
+    }
+    this.meteors.update(dt, real * this.timeScale, palms, cam);
+    const giant = this.meteors.giant;
+    this.world.menace += ((giant ? 1 : 0) - this.world.menace) * Math.min(1, real * 2.5);
+    if (this.mode === 'practice') this.world.setNight(0);
+    this.fx.face.copy(cam.quaternion);
     this.fx.update(dt, real);
     if (this.time > this.comboUntil) this.combo = 0;
 
     this.hand.update(real, s, mirror, crop, cam, this.grip, this.ground, this.candidate && { ...this.candidate.pos, r: this.candidate.stats.scale }, this.zone, this.held.length);
+    if (other) this.otherHand.update(real, other.state, mirror, other.crop, cam, this.otherGrip, this.otherGrip, null, this.otherGrip, 0);
+    else this.otherHand.hide(real);
+    const guard = this.meteors.falling && palms.length ? 1 : 0;
+    this.hand.glow(guard && s.palm ? 1 : 0, real); this.otherHand.glow(guard && other?.state.palm ? 1 : 0, real);
 
     const k = this.fx.shake ** 2;
     if (k > 0) {
@@ -266,8 +324,12 @@ export class Game {
     gl.clear();
     gl.render(this.world.scene, this.camera);
     gl.clearDepth();
-    gl.render(this.hand.photoScene, this.camera);
-    gl.render(this.hand.overlay, this.camera);
+    for (const h of [this.otherHand, this.hand]) {
+      if (!h.shown) continue;
+      gl.clearDepth();
+      gl.render(h.photoScene, this.camera);
+      gl.render(h.overlay, this.camera);
+    }
   }
 
   private runNight(dt: number) {
@@ -279,6 +341,7 @@ export class Game {
       const s = this.night[this.spawned++];
       this.spawn(s.kind, s.angle);
     }
+    while (this.nextStar < this.stars.length && this.stars[this.nextStar].t <= this.clock) this.dropStar(this.stars[this.nextStar++].kind);
     const w = waveAt(this.clock);
     if (!w.resting && w.index !== this.lastWave && this.clock > 1) {
       this.lastWave = w.index;
@@ -289,6 +352,65 @@ export class Game {
     this.wasResting = w.resting;
     const o = outcome(this.clock, this.housesStanding);
     if (o !== 'playing') this.finish(o === 'won');
+  }
+
+  /** Aims at the village, never straight at the tower. */
+  dropStar(kind: MeteorKind, spot?: { x: number; z: number }) {
+    const homes = this.world.houses.filter((h) => h.hp > 0), h = homes[Math.floor(Math.random() * homes.length)] ?? { x: 0, z: 0 };
+    const j = () => (Math.random() - 0.5) * 1.6;
+    const at = spot ?? (kind === 'giant' ? { x: h.x * 0.45, z: h.z * 0.45 } : { x: h.x + j(), z: h.z + j() });
+    this.meteors.spawn(kind, at.x, at.z, this.mode === 'practice');
+    this.onNews?.({ type: 'meteor', giant: kind === 'giant' });
+  }
+
+  private meteorHit(m: { x: number; z: number; kind: MeteorKind; harmless: boolean }, r: number) {
+    const giant = m.kind === 'giant';
+    if (!m.harmless) for (const h of this.world.houses) if (h.hp > 0 && Math.hypot(h.x - m.x, h.z - m.z) < r + h.r * 0.5) this.hurtHouse(h, giant ? 80 : 45);
+    for (const c of [...this.creatures]) {
+      if (!c.onFeet && c.state !== 'guard') continue;
+      const dx = c.pos.x - m.x, dz = c.pos.z - m.z, d = Math.hypot(dx, dz) || 0.1;
+      if (c.enemy && d < r) this.poof(c, 'TOASTED!');
+      else if (d < r + 2) this.throwAway(c, dx / d, dz / d, 13, 9);
+    }
+    this.onPopup?.(giant ? 'CRUSHED!' : 'BOOM!', new THREE.Vector3(m.x, 2.4, m.z), 'bad');
+    this.onNews?.({ type: 'crash', giant });
+  }
+
+  /** A pushed back giant blows every enemy off the island. */
+  private shockwave(x: number, z: number) {
+    for (const c of [...this.creatures]) {
+      if (!c.enemy || !c.onFeet) continue;
+      const dx = c.pos.x - x, dz = c.pos.z - z, d = Math.hypot(dx, dz) || 0.1;
+      this.throwAway(c, dx / d, dz / d, 17, 9);
+    }
+  }
+
+  private throwAway(c: Creature, dx: number, dz: number, speed: number, up: number) {
+    c.byPlayer = true;
+    c.from = { x: c.pos.x, z: c.pos.z };
+    c.touched.clear(); c.chain = 0;
+    this.launch(c, (dx * speed) / Math.sqrt(c.stats.weight), up / Math.sqrt(c.stats.weight), (dz * speed) / Math.sqrt(c.stats.weight));
+  }
+
+  /** Experiment: the edge of the hand pushes everyone out of its way, villagers too. */
+  private sweep(real: number) {
+    const speed = Math.hypot(this.gripV.x, this.gripV.z);
+    if (speed < BROOM.speed || real <= 0) return;
+    const x = this.grip.x, z = this.grip.z, dx = this.gripV.x / speed, dz = this.gripV.z / speed;
+    this.sound.sweep(Math.min(1, speed / 20));
+    if (Math.random() < 0.7) this.fx.dust(x, z + (Math.random() - 0.5) * BROOM.half * 2, groundY(x, z) + 0.1, 2, 0.8);
+    for (const c of [...this.creatures]) {
+      if (!c.onFeet || Math.abs(c.pos.z - z) > BROOM.half + 0.3) continue;
+      // How far the broom has moved since the last frame matters more than where it is now.
+      const ahead = (c.pos.x - x) * dx + (c.pos.z - z) * dz;
+      if (ahead > BROOM.reach * c.stats.scale || ahead < -speed * real - 0.4) continue;
+      this.throwAway(c, dx, dz + (Math.random() - 0.5) * 0.35, THREE.MathUtils.clamp(speed * 0.8, 7, 19), 3.5 + Math.random() * 2);
+      this.fx.stars(c.pos.x, 0.8, c.pos.z);
+      this.swept.n = this.time < this.swept.until ? this.swept.n + 1 : 1;
+      this.swept.until = this.time + 0.7;
+      if (this.swept.n > 1) this.popup(`SWEPT ${this.swept.n}!`, c, 'big');
+      this.onNews?.({ type: 'sweep', count: this.swept.n });
+    }
   }
 
   private finish(won: boolean) {
@@ -507,8 +629,10 @@ export class Game {
 
   private slam(e: GestureEvent) {
     if (this.slamReady > 0 || this.held.length || this.mode === 'over') return;
-    this.slamReady = SLAM.cooldown;
     const p = this.at(e.x, e.y, HOVER, new THREE.Vector3());
+    // A slap at the right moment knocks a meteor away instead of hitting the ground.
+    if (this.meteors.slap(p.x, p.z)) return;
+    this.slamReady = SLAM.cooldown;
     // Land on the enemy that is almost under the fist.
     const near = this.creatures.filter((c) => c.enemy && c.onFeet).map((c) => ({ c, d: Math.hypot(c.pos.x - p.x, c.pos.z - p.z) })).sort((a, b) => a.d - b.d)[0];
     if (near && near.d < this.reach + 0.5) p.lerp(this.tmp.set(near.c.pos.x, p.y, near.c.pos.z), 0.75);
