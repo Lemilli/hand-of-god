@@ -1,9 +1,11 @@
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 let bannerTimer = 0;
-export function banner(text: string) {
-  const b = $('banner');
-  b.textContent = text;
+/** @param more a smaller second line */
+export function banner(text: string, more = '') {
+  const b = $('banner'), small = document.createElement('small');
+  small.textContent = more;
+  b.replaceChildren(text, ...(more ? [small] : []));
   b.classList.remove('show');
   void b.offsetWidth;
   b.classList.add('show');

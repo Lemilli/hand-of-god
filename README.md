@@ -47,13 +47,13 @@ Green rings show where a carried villager is useful. On the tower they throw roc
 
 The yellow ring sits on whoever a pinch would take, and that enemy freezes in fear, so there is no need to aim exactly. **Meteors.** A red circle shows where one will land. An open palm above it raises a shield. A slap in the last half second is a perfect hit and knocks it into the sky. From night 2 there is a giant: hold it with both palms and push it back, which also blows every enemy off the island. One palm works too, but takes much longer.
 
-**Rest.** Between nights the village waits in the sun. The night never starts by itself: press Space, or raise an open palm.
+**Rest.** With a camera, time stands still whenever your hand is down. The game says "Rest your hand" between waves, when nothing attacks, but you can lower it at any moment. Raise it again to go on.
 
 **Experiment, only in the Playground:** turn your hand with its edge to the camera, like raising a hand at school, and sweep everyone away. With a mouse hold Shift.
 
 Every night you survive makes the next one harder. The night number is remembered on this device.
 
-**Playground** (main menu or pause) has no timer and no losing. With a camera it shows live bars for each gesture and sliders to make them easier or harder. The sliders are remembered on this device.
+**Playground** (main menu or pause) has no timer and no losing. Its two big buttons (keys 1 and 2) drop a meteor or a giant right away. With a camera it shows live bars for each gesture and sliders to make them easier or harder. The sliders are remembered on this device.
 
 Keys: `D` debug panel, `P` pause, `S` sound, `R` restart the night, `C` calibrate again, `M` switch to the mouse.
 
@@ -84,7 +84,7 @@ The second hand is looked for only while a giant falls, because it doubles the w
 - Everything is tested down to 10 camera frames per second, because webcams slow down in the dark.
 - A held item survives half a second without the hand. If the hand vanishes in a fast swing, it counts as a throw.
 - Brightness is measured on the hand, and dark frames are brightened before recognition.
-- If the hand is lost during a night, time almost stops.
+- If the hand is lost or lowered during a night, time stands still until it is back.
 
 ## Code
 

@@ -259,8 +259,9 @@ export class World {
     for (const h of this.houses) { h.hp = h.maxHp; h.shake = h.smoke = 0; h.standing.visible = true; h.rubble.visible = false; }
   }
 
-  update(dt: number, camera: THREE.Camera) {
-    this.seaU.time.value += dt;
+  /** @param real the sea keeps moving even when time stands still */
+  update(dt: number, camera: THREE.Camera, real = dt) {
+    this.seaU.time.value += Math.max(dt, real * 0.5);
     for (const h of this.houses) {
       h.shake = Math.max(0, h.shake - dt * 3);
       const hurt = 1 - h.hp / h.maxHp, t = this.seaU.time.value;

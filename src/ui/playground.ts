@@ -38,7 +38,7 @@ export class Playground {
     const rows = $('playRows');
     rows.replaceChildren();
     rows.hidden = !camera;
-    $('playText').textContent = camera ? 'A gesture happens when its bar reaches the line. Move a slider to make it easier or harder. Experiment: turn your hand with its edge to the camera and sweep.'
+    $('playText').textContent = camera ? 'A gesture happens when its bar reaches the line. Sliders make it easier or harder. Experiment: show the edge of your hand and sweep.'
       : 'Imps keep coming, houses are safe. Experiment: hold Shift to sweep with the edge of the hand. The sliders need the camera.';
     $('playLog').textContent = '';
     for (const s of SLIDERS) {
@@ -54,8 +54,8 @@ export class Playground {
       rows.append(row);
     }
     $('playReset').hidden = $('playRecord').hidden = !camera;
-    $('playMeteor').onclick = () => { if (!game.meteors.falling) game.dropStar('small'); };
-    $('playGiant').onclick = () => { if (!game.meteors.falling) game.dropStar('giant'); };
+    $('playMeteor').onclick = () => this.drop('small');
+    $('playGiant').onclick = () => this.drop('giant');
     $('playReset').onclick = () => {
       this.tuned = {};
       try { localStorage.removeItem(KEY); } catch { /* private mode */ }
@@ -63,6 +63,9 @@ export class Playground {
       rows.querySelectorAll('input').forEach((i, n) => { i.value = String(DEFAULT_THRESHOLDS[SLIDERS[n].key]); });
     };
   }
+
+  /** Test a meteor right now, one at a time. */
+  drop(kind: 'small' | 'giant') { if (!this.game.meteors.falling) this.game.dropStar(kind); }
 
   private tune(key: keyof Tuned, v: number) {
     this.engine.thresholds[key] = this.tuned[key] = v;
@@ -77,7 +80,7 @@ export class Playground {
       const extra = e.type === 'pinchEnd' || e.type === 'fistEnd' ? `${speed > 0.35 ? `, throw ${speed.toFixed(1)}` : ', drop'}${e.byLoss ? ' (hand lost)' : ''}` : '';
       this.log.unshift(name + extra);
     }
-    this.log.length = Math.min(this.log.length, 5);
+    this.log.length = Math.min(this.log.length, 3);
     if (list.length) $('playLog').textContent = this.log.join('\n');
   }
 
@@ -91,6 +94,7 @@ export class Playground {
       el.style.width = `${Math.min(100, Math.max(0, this.peaks[meter]) * 70)}%`;
       el.className = this.peaks[meter] >= 1 ? 'on' : '';
     }
+    for (const id of ['playMeteor', 'playGiant']) $<HTMLButtonElement>(id).disabled = this.game.meteors.falling;
     const g = this.game, foes = g.creatures.filter((c) => c.enemy && c.state !== 'drown' && c.state !== 'flat');
     this.spawnIn -= dt;
     if (foes.length < 9 && this.spawnIn <= 0) {

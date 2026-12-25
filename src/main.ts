@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Game } from './game/game.ts';
-import { buildMeteors, buildNight, DAWN, waveAt } from './game/waves.ts';
+import { DAWN, waveAt } from './game/waves.ts';
 import { Camera, CAMERA_ERROR_TEXT, CameraFailure } from './input/camera.ts';
 import { HandEngine, type HandState } from './input/gestures.ts';
 import { cameraHint } from './input/hints.ts';
@@ -12,7 +12,6 @@ import { Debug } from './ui/debug.ts';
 import { $, banner, card, popup } from './ui/dom.ts';
 import { type Recording, scoreRecording } from './input/recording.ts';
 import { Recorder, saveRecording } from './ui/recorder.ts';
-import { Rest } from './ui/rest.ts';
 import { loadTuning, Playground } from './ui/playground.ts';
 import { type InputMode, Tutorial } from './ui/tutorial.ts';
 
@@ -34,14 +33,13 @@ const debug = new Debug();
 const touchDevice = matchMedia('(pointer: coarse)').matches;
 
 let input: InputMode = touchDevice ? 'touch' : 'mouse';
-let scene: 'menu' | 'loading' | 'lesson' | 'play' | 'record' | 'rest' | 'night' | 'over' = 'menu';
+let scene: 'menu' | 'loading' | 'lesson' | 'play' | 'record' | 'night' | 'over' = 'menu';
 /** Where calibration and lessons lead. */
 let goal: 'night' | 'play' = 'night';
 let paused = false;
 let lesson: Tutorial | null = null;
 let play: Playground | null = null;
 let recorder: Recorder | null = null;
-let rest: Rest | null = null;
 let crop2: Crop | null = null;
 let lastResult: ProcessResult | null = null;
 let crop: Crop | null = null;
@@ -107,7 +105,7 @@ Object.assign(engine.thresholds, loadTuning());
 
 function cameraProblem(warn: string) {
   scene = 'menu';
-  lesson = null; play = null; recorder = null; rest = null;
+  lesson = null; play = null; recorder = null;
   setInput(touchDevice ? 'touch' : 'mouse');
   game.calm();
   card({
@@ -137,7 +135,7 @@ function startPointer() {
 // ------------------------------------------------------------------ flow
 
 function menu() {
-  scene = 'menu'; paused = false; lesson = null; play = null; recorder = null; rest = null; goal = 'night';
+  scene = 'menu'; paused = false; lesson = null; play = null; recorder = null; goal = 'night';
   game.calm();
   setInput(touchDevice ? 'touch' : 'mouse');
   card({
@@ -160,7 +158,7 @@ function keepAwake() { void navigator.wakeLock?.request('screen').catch(() => {}
 function startLesson() {
   card(null);
   keepAwake();
-  scene = 'lesson'; paused = false; play = null; rest = null;
+  scene = 'lesson'; paused = false; play = null;
   game.practice();
   const box = $('lesson');
   lesson = new Tutorial(game, input === 'camera' ? engine : null, goal === 'play' ? ['palm'] : undefined);
@@ -181,7 +179,7 @@ function startLesson() {
 function startPlayground() {
   card(null);
   keepAwake();
-  scene = 'play'; paused = false; lesson = null; recorder = null; rest = null; goal = 'play';
+  scene = 'play'; paused = false; lesson = null; recorder = null; goal = 'play';
   game.practice(true);
   play = new Playground(game, engine, input === 'camera');
 }
@@ -236,24 +234,13 @@ let night = 1;
 try { night = Math.max(1, Math.min(99, Number(localStorage.getItem(NIGHT_KEY)) || 1)); } catch { /* private mode */ }
 function setNight(n: number) { night = n; try { localStorage.setItem(NIGHT_KEY, String(n)); } catch { /* private mode */ } }
 
-/** Between nights: the village in the sun, a countdown for the arms, and no automatic start. */
-function startRest() {
-  card(null);
-  keepAwake();
-  scene = 'rest'; paused = false; lesson = null; play = null; goal = 'night';
-  game.calm();
-  const stars = buildMeteors(1, night), giants = stars.filter((m) => m.kind === 'giant').length, small = stars.length - giants;
-  const s = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-  rest = new Rest(input === 'camera' ? engine : null, `Night ${night}`,
-    `About ${Math.round(buildNight(1, night).length / 5) * 5} imps and ${s(small, 'meteor')}.${giants ? ` ${s(giants, 'giant meteor')}: push with both palms!` : ''}`, startNight);
-}
-
 function startNight() {
   card(null);
-  rest = null;
+ 
   scene = 'night'; paused = false; lesson = null; play = null; goal = 'night';
   game.startNight(undefined, night);
-  banner(`Night ${night}`);
+  const stars = game.meteorPlan, giants = stars.filter((m) => m.kind === 'giant').length, small = stars.length - giants;
+  banner(`Night ${night}`, `${small} meteor${small === 1 ? '' : 's'}${giants ? (giants === 1 ? ' and a giant one' : ` and ${giants} giant ones`) : ''}`);
 }
 
 function setPaused(on: boolean) {
@@ -278,8 +265,11 @@ game.onPopup = (text, at, kind) => { const p = game.screenOf(at); popup(text, p.
 game.onNews = (n) => {
   lesson?.news(n);
   if (n.type === 'wave') banner(['First wave', 'They brought friends', 'Last wave!'][n.index]);
-  if (n.type === 'rest') banner('Rest your hand');
-  if (n.type === 'meteor' && scene !== 'lesson') banner(n.giant ? (input === 'camera' ? 'GIANT! Both palms up!' : 'GIANT! Hold the shield!') : 'Meteor! Open your palm');
+  if (n.type === 'rest') banner('Rest your hand', input === 'camera' ? 'Lower it: time stands still until you raise it again' : 'A short break before the next wave');
+  if (n.type === 'meteor' && scene !== 'lesson') {
+    if (!n.giant) banner('Meteor!', input === 'camera' ? 'Open your palm under it' : 'Hold on the red circle');
+    else banner('GIANT METEOR!', input === 'camera' ? 'Hold both open palms under it and push it back' : 'Hold on the red circle and do not let go');
+  }
   if (n.type === 'over') {
     scene = 'over';
     const played = game.nightNumber;
@@ -292,7 +282,7 @@ game.onNews = (n) => {
         title: n.won ? `Night ${played} survived` : 'The night won', stars: n.stars,
         nums: [[`Score`, String(t.score)], ['Into the sea', String(t.splashed)], ['Smashed', String(t.squashed)], ['Longest throw', `${t.longest} m`], ['Meteors stopped', String(t.blocked)], ['Houses saved', `${game.housesStanding}/5`]],
         buttons: [
-          { label: n.won ? `On to night ${night}` : `Try night ${night} again`, main: true, run: startRest },
+          { label: n.won ? `On to night ${night}` : `Try night ${night} again`, main: true, run: startNight },
           { label: 'Menu', run: menu },
         ],
       });
@@ -318,8 +308,7 @@ $('btnFlip').onclick = async () => {
   tracker.attach(camera.video);
 };
 $('btnDebug').onclick = () => toggleDebug();
-$('skip').onclick = () => (goal === 'play' ? startPlayground() : startRest());
-$('restGo').onclick = () => { $('restGo').blur(); rest?.go(); };
+$('skip').onclick = () => (goal === 'play' ? startPlayground() : startNight());
 $('playNight').onclick = startNight;
 $('playRecord').onclick = startRecording;
 $('recStart').onclick = () => { $('recStart').blur(); recorder?.start(); };
@@ -336,7 +325,7 @@ function toggleDebug() { $('debug').hidden = !$('debug').hidden; }
 
 addEventListener('keydown', (e) => {
   if (e.repeat || e.metaKey || e.ctrlKey) return;
-  if (rest && (e.code === 'Space' || e.code === 'Enter')) { e.preventDefault(); rest.go(); return; }
+  if (play && !paused && (e.code === 'Digit1' || e.code === 'Digit2')) { play.drop(e.code === 'Digit1' ? 'small' : 'giant'); return; }
   if (recorder) { if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); recorder.start(); } return; }
   if (e.code === 'KeyD' || e.code === 'Backquote') toggleDebug();
   else if (e.code === 'KeyP' || e.code === 'Escape') setPaused(!paused);
@@ -383,9 +372,22 @@ let hintId = '', hintSince = 0, flashUntil = 0;
 const shownAt: Record<string, number> = {};
 function flashHint(text: string) { flashUntil = performance.now() + 2500; const h = $('hint'); h.textContent = text; h.className = 'show'; }
 
+/** While time waits, one calm message in the middle says so and why. */
+function updateCalm(s: HandState) {
+  const on = waiting && !paused && scene === 'night', el = $('calm');
+  el.className = on ? 'show' : '';
+  if (!on) return;
+  const resting = waveAt(game.clock).resting;
+  const why = cameraHint({ ...s, present: false }, lastResult?.light ?? 'good');
+  $('calmTitle').textContent = resting ? 'Resting' : 'Time stands still';
+  $('calmText').textContent = resting ? 'Take as long as you like. Raise your hand to go on.' : `Raise your hand to go on.${why && why.id !== 'lost' ? ` ${why.text}` : ''}`;
+}
+
 function updateHint(now: number, s: HandState) {
   if (now < flashUntil) return;
   const el = $('hint');
+  // The calm message already explains a missing hand during a night.
+  if (scene === 'night' && !s.present) { hintId = ''; el.className = ''; return; }
   const hint = input === 'camera' && !paused && (scene === 'night' || scene === 'lesson' || scene === 'play' || scene === 'record') ? cameraHint(s, lastResult?.light ?? 'good') : null;
   if (!hint) { hintId = ''; el.className = ''; return; }
   if (hint.id !== hintId) { hintId = hint.id; hintSince = now; }
@@ -410,6 +412,8 @@ resize();
 
 const current = (now: number) => (input === 'camera' ? engine.sample(now) : pointer.sample(now));
 const SEES: Record<string, string> = { none: '👀 no hand', open: '🖐️ open hand', relaxed: '👋 hand', pinch: '🤏 pinch', fist: '✊ closed hand', blade: '🫲 edge of hand' };
+/** Camera only: the hand is down and time stands still. */
+let waiting = false, waitingSince = 0;
 let last = performance.now(), slowFrames = 0, hud = '';
 
 function frame(now: number) {
@@ -452,16 +456,20 @@ function step(dt: number, now: number) {
   if (!paused) {
     // Without a hand the world waits: losing the camera must not lose the round.
     const lost = input === 'camera' && scene === 'night' && (!s.present || s.lostFor > 900);
-    game.timeScale += ((lost ? 0.08 : 1) - game.timeScale) * Math.min(1, dt * 8);
+    // It stops quickly and comes back gently, so there is a moment to find the hand on the screen.
+    game.timeScale += ((lost ? 0 : 1) - game.timeScale) * Math.min(1, dt * (lost ? 8 : 2.2));
+    if (lost && game.timeScale < 0.01) game.timeScale = 0;
+    // Short gaps, for example in a fast throw, get no message.
+    waitingSince = lost ? waitingSince || now : 0;
+    waiting = lost && now - waitingSince > 700;
     game.update(dt, s, events, engine.mirror, input === 'camera' ? crop : null, tracker.two ? { state: engine2.sample(now), crop: crop2 } : null);
-    rest?.update(dt, input === 'camera' ? engine.sample(now) : s);
     lesson?.update(dt, s);
     play?.update(dt, s);
     if (recorder) { const r = recorder; r.update(now, s.present, s.frame?.handed === 'Left'); if (r.done) void finishRecording(r); }
     if (lesson?.done) {
       // What the player set in the playground wins over the calibration.
       Object.assign(engine.thresholds, loadTuning());
-      if (goal === 'play') startPlayground(); else startRest();
+      if (goal === 'play') startPlayground(); else startNight();
     }
   }
   gl.toneMappingExposure = 1.05 + Math.min(1.4, game.meteors.flash);
@@ -471,10 +479,9 @@ function step(dt: number, now: number) {
   $('hud').hidden = !(playing || scene === 'lesson' || scene === 'play');
   $('smash').hidden = !(input === 'touch' && (scene === 'night' || scene === 'lesson' || scene === 'play'));
   $('play').hidden = scene !== 'play' || paused;
-  $('rest').hidden = scene !== 'rest';
   $('rec').hidden = scene !== 'record' || !recorder;
   $('tools').hidden = scene === 'loading';
-  $('btnPause').hidden = scene === 'menu' || scene === 'over' || scene === 'rest';
+  $('btnPause').hidden = scene === 'menu' || scene === 'over';
   $('lesson').hidden = scene !== 'lesson' || paused;
   if (lesson) $('lessonBar').style.width = `${Math.round(lesson.progress * 100)}%`;
   document.querySelector<HTMLElement>('#hud .top')!.hidden = !playing;
@@ -500,6 +507,7 @@ function step(dt: number, now: number) {
     if (el.textContent !== text) { el.textContent = text; el.className = `sees ${g}`; }
   }
   updateHint(now, s);
+  updateCalm(s);
   debug.show(now, () => report(s));
 }
 

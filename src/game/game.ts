@@ -78,6 +78,7 @@ export class Game {
   private physics: RAPIER.World;
   private houseBodies: RAPIER.Collider[] = [];
   private stars: MeteorPlan[] = [];
+  get meteorPlan() { return this.stars; }
   private nextStar = 0;
   private swept = { n: 0, until: 0 };
   private night: Spawn[] = [];
@@ -290,7 +291,7 @@ export class Game {
     this.crowd();
     this.moveRocks(dt);
     this.heldMotion(real);
-    this.world.update(dt, cam);
+    this.world.update(dt, cam, real);
     for (const h of this.world.houses) if (h.hp > 0 && h.hp < h.maxHp * 0.6 && Math.random() < dt * 5) this.fx.smoke(h.x, 2.1, h.z);
     const palms = s.palm && !this.held.length ? [{ x: this.grip.x, z: this.grip.z }] : [];
     if (other?.state.present) {
