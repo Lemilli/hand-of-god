@@ -153,6 +153,25 @@ export class Sound {
     this.hiss('bandpass', 380, 2600 + level * 900, 0.32, 0.4);
     if (perfect) this.bell(f * 8, 1, 0.24, 0.02);
   }
+  /** A palm takes its place: the second one completes the chord. */
+  seat(n: number) {
+    if (!this.ok('seat' + n, 0.25)) return;
+    this.bell(n > 1 ? 659 : 440, 0.8, 0.22);
+    if (n > 1) { this.bell(880, 1, 0.2, 0.09); this.tone('sine', 220, 220, 0.5, 0.25); }
+  }
+  /** Two falling notes: something is missing. */
+  alarm() {
+    if (!this.ok('alarm', 0.4)) return;
+    this.tone('square', 392, 392, 0.13, 0.11); this.tone('square', 294, 294, 0.17, 0.11, 0.16);
+  }
+  tooHeavy() {
+    if (!this.ok('heavy', 0.1)) return;
+    this.tone('sine', 82, 40, 0.3, 0.8); this.hiss('lowpass', 300, 70, 0.2, 0.6); this.tone('sawtooth', 130, 98, 0.3, 0.09);
+  }
+  join() {
+    this.shieldHit(1);
+    [392, 523, 659, 1047].forEach((f, i) => this.bell(f, 1.1, 0.16, 0.05 * i));
+  }
   giantLand() {
     if (!this.ok('land', 0.1)) return;
     this.tone('sine', 74, 26, 0.6, 1);

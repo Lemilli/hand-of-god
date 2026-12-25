@@ -24,6 +24,11 @@ export class Still {
     this.game.render(this.gl);
   }
 
+  /** Like with a camera: the giant takes two hands. */
+  camera() { this.game.meteors.needTwo = true; }
+  /** Takes the second hand away. */
+  alone() { this.other = null; }
+
   /** Hands pulled back by this much, 0..1. */
   wind(v: number) { this.game.meteors.charge = v; }
   push(charge = 1) { this.game.shove({ charge, two: true }); }

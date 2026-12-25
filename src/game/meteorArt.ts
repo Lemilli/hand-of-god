@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { paintHand } from './handShape.ts';
 import { seeded } from './waves.ts';
 
 const NOISE = /* glsl */ `
@@ -257,6 +258,60 @@ export class Scorches {
       s.mesh.visible = s.life > 0;
       (s.mesh.material as THREE.ShaderMaterial).uniforms.life.value = s.life;
     }
+  }
+}
+
+/**
+ * Two glowing palms at the sides of a giant: here is where the hands go. An empty one calls,
+ * a taken one turns gold and calms down.
+ */
+export class HandSpots {
+  private spots: { mesh: THREE.Mesh; u: Record<string, THREE.IUniform>; taken: number; call: number }[];
+  private alpha = 0;
+  constructor(scene: THREE.Scene) {
+    this.spots = [true, false].map((left) => {
+      const canvas = document.createElement('canvas');
+      // Red is the border, green is the inside.
+      paintHand(canvas, left, '#00ff00', '#ff0000', 20);
+      const u = { map: { value: new THREE.CanvasTexture(canvas) }, time: { value: 0 }, taken: { value: 0 }, call: { value: 0 }, alpha: { value: 0 } };
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, depthTest: false, toneMapped: false, uniforms: u,
+        vertexShader: 'varying vec2 q; void main() { q = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+        fragmentShader: `uniform sampler2D map; uniform float time, taken, call, alpha; varying vec2 q;
+          void main() {
+            vec4 t = texture2D(map, q);
+            float line = t.r * t.a, body = t.g * t.a, beat = .5 + .5 * sin(time * 8.);
+            // A band of light runs up the empty hand.
+            float run = smoothstep(.75, 1., fract(q.y * 1.2 - time * .9)) * (1. - taken);
+            vec3 empty = mix(vec3(1., .22, .1), vec3(1., .5, .1), beat * call), gold = vec3(1., .8, .25);
+            vec3 c = mix(mix(empty, vec3(1.), line), mix(gold, vec3(1., .97, .8), line), taken);
+            float a = line * mix(.95, .8, taken) + body * mix(.34 + call * (.28 + .3 * beat) + run * .3, .22, taken);
+            gl_FragColor = vec4(c, clamp(a, 0., 1.) * alpha);
+            #include <colorspace_fragment>
+          }`,
+      }));
+      mesh.renderOrder = 9;
+      mesh.visible = false;
+      scene.add(mesh);
+      return { mesh, u, taken: 0, call: 0 };
+    });
+  }
+  /** @param taken left and right @param call the other hand is already there, only this one is missing */
+  update(dt: number, on: boolean, x: number, z: number, taken: boolean[], call: boolean, camera: THREE.Camera) {
+    this.alpha += ((on ? 1 : 0) - this.alpha) * Math.min(1, dt * 8);
+    this.spots.forEach((s, i) => {
+      const u = s.u, wants = call && !taken[i];
+      u.time.value += dt;
+      u.taken.value += ((taken[i] ? 1 : 0) - u.taken.value) * Math.min(1, dt * 14);
+      s.call += ((wants ? 1 : 0) - s.call) * Math.min(1, dt * 8);
+      u.call.value = s.call;
+      // The real hand lies on top of a taken one, so only its edge has to stay.
+      u.alpha.value = this.alpha * (1 - u.taken.value * 0.7);
+      s.mesh.visible = this.alpha > 0.02;
+      if (on) s.mesh.position.set(x + (i ? 1 : -1) * 3.1, 1.6, z + 1.5);
+      s.mesh.quaternion.copy(camera.quaternion);
+      s.mesh.scale.setScalar(5 * (1 + s.call * (0.1 + 0.1 * Math.sin(u.time.value * 8))));
+    });
   }
 }
 

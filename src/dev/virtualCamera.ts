@@ -20,6 +20,8 @@ export class VirtualCamera {
     window.requestAnimationFrame = () => 0;
     this.tracker.detach();
     this.processor = await HandProcessor.create('/', 'GPU', 1, true);
+    // Never earlier than the last real frame: time that runs backwards throws the hand off the screen.
+    this.now = performance.now() + 100;
   }
 
   /** @param to pose values to reach at the end, evenly */

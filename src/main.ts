@@ -277,7 +277,8 @@ game.onNews = (n) => {
   if (n.type === 'rest') banner('Rest your hand', input === 'camera' ? 'Lower it: time stands still until you raise it again' : 'A short break before the next wave');
   if (n.type === 'meteor' && scene !== 'lesson') {
     if (!n.giant) banner('Meteor!', input === 'camera' ? 'Open your palm under it' : 'Hold on the red circle');
-    else banner('GIANT METEOR!', input === 'camera' ? 'Catch it with both open palms' : 'Press on the red circle and hold');
+    // With a camera the big sign about both hands says it all, and it stays.
+    else if (!game.meteors.needTwo) banner('GIANT METEOR!', 'Press on the red circle and hold');
   }
   if (n.type === 'over') {
     scene = 'over';
@@ -487,6 +488,8 @@ function step(dt: number, now: number) {
   // A giant is worth the price of looking for the second hand. Both stay to enjoy the launch.
   if (game.meteors.giant) giantAt = now;
   tracker.two = input === 'camera' && now - giantAt < 1800;
+  // Where the second hand cannot be seen at all, nobody is asked for it.
+  game.meteors.needTwo = input === 'camera' && tracker.stats.twoHands;
 
   if (!paused) {
     // Without a hand the world waits: losing the camera must not lose the round.
@@ -513,7 +516,8 @@ function step(dt: number, now: number) {
   const playing = scene === 'night' || scene === 'over';
   $('hud').hidden = !(playing || scene === 'lesson' || scene === 'play');
   $('smash').hidden = !(input === 'touch' && (scene === 'night' || scene === 'lesson' || scene === 'play'));
-  $('play').hidden = scene !== 'play' || paused;
+  // The panel makes room for the fight.
+  $('play').hidden = scene !== 'play' || paused || (game.meteors.needTwo && !!game.meteors.giant);
   $('rec').hidden = scene !== 'record' || !recorder;
   $('tools').hidden = scene === 'loading';
   $('btnPause').hidden = scene === 'menu' || scene === 'over';
@@ -538,12 +542,14 @@ function step(dt: number, now: number) {
   }
   if (input === 'camera') {
     const el = $('sees'), g = s.present ? s.gesture : 'none';
-    const text = `Camera sees: ${SEES[g]}`;
-    if (el.textContent !== text) { el.textContent = text; el.className = `sees ${g}`; }
+    // During a giant the only question is how many hands it sees.
+    const count = Number(s.present) + Number(!!other?.present), giant = game.meteors.needTwo && !!game.meteors.giant;
+    const text = giant ? `Camera sees: ${count} of 2 hands` : `Camera sees: ${SEES[g]}`;
+    if (el.textContent !== text) { el.textContent = text; el.className = `sees ${giant ? (count > 1 ? 'open' : 'fist') : g}`; }
   }
   updateHint(now, s);
   updateCalm(s);
-  showFight(paused ? null : game.meteors.fight, game.meteors.charge, input === 'camera');
+  showFight(paused ? null : game.meteors, input === 'camera');
   debug.show(now, () => report(s));
 }
 

@@ -3,7 +3,7 @@ import type { Sound } from './audio.ts';
 import type { Fx } from './fx.ts';
 import type { PushEvent } from '../input/push.ts';
 import { FIGHT, GiantFight } from './giantFight.ts';
-import { Arc, Beam, Cracks, MeteorBody, Scorches, ShieldDome, TargetMark } from './meteorArt.ts';
+import { Arc, Beam, Cracks, HandSpots, MeteorBody, Scorches, ShieldDome, TargetMark } from './meteorArt.ts';
 
 export type MeteorKind = 'small' | 'giant';
 export const METEOR = {
@@ -28,7 +28,7 @@ export interface MeteorHooks {
   blocked(m: Meteor, perfect: boolean): void;
   flung(m: Meteor, best: boolean): void;
   /** Something to tell the player during the fight. */
-  fight(what: 'catch' | 'push' | 'perfect' | 'final'): void;
+  fight(what: 'catch' | 'push' | 'perfect' | 'weak' | 'join' | 'final'): void;
 }
 
 const FIRE = [0xfff2b0, 0xffb347, 0xff6a1f, 0xff3a12];
@@ -51,6 +51,14 @@ export class Meteors {
   dark = 0;
   /** 0..1, night turns into day for a moment. */
   blaze = 0;
+  /** With a camera the giant takes both hands. A mouse or a finger counts as both. */
+  needTwo = false;
+  /** Which places at the giant have a palm: left, right. */
+  taken = [false, false];
+  private spots: HandSpots;
+  /** -1..1, the giant sinks towards the side without a hand. */
+  private lean = 0;
+  private alarm = 0;
   private perfects = 0;
   private lastTwo = false;
   private light = new THREE.PointLight(0xff8a3c, 0, 26, 1.6);
@@ -70,6 +78,7 @@ export class Meteors {
     this.scorch = new Scorches(scene);
     this.cracks = new Cracks(scene);
     this.beam = new Beam(scene);
+    this.spots = new HandSpots(scene);
     scene.add(this.light);
   }
 
@@ -120,11 +129,23 @@ export class Meteors {
     // Once caught, any open palm holds it: the camera moves in and hands pump, so their spots drift.
     if (m.state === 'held') return palms;
     const reach = METEOR.cover[m.kind], near = (x: number, z: number, k = 1) => Math.hypot(x - m.x, z - m.z) < reach * k;
-    if (m.kind === 'giant' && palms.length > 1) {
-      const [a, b] = palms;
-      return near((a.x + b.x) / 2, (a.z + b.z) / 2, 1.2) || near(a.x, a.z) || near(b.x, b.z) ? palms : [];
-    }
-    return palms.filter((p) => near(p.x, p.z));
+    if (m.kind !== 'giant') return palms.filter((p) => near(p.x, p.z));
+    // A hand around its glowing place counts too: the giant asks for two hands and strength, not for aim.
+    const seated = (p: { x: number; z: number }) => near(p.x, p.z) || (this.needTwo && [-1, 1].some((k) => Math.hypot(p.x - m.x - k * 2.8, p.z - m.z - 0.5) < reach));
+    if (palms.length < 2) return palms.filter(seated);
+    const [a, b] = palms;
+    return near((a.x + b.x) / 2, (a.z + b.z) / 2, 1.2) || seated(a) || seated(b) ? palms : [];
+  }
+
+  /** Finds out which hand is where, and rings a note when a place is taken. */
+  private seat(m: Meteor | null, palms: { x: number; z: number }[]) {
+    const was = this.taken, now = [false, false];
+    if (m && palms.length > 1) now[0] = now[1] = true;
+    // One hand near the middle keeps the side it had.
+    else if (m && palms.length) { const d = palms[0].x - m.x, left = Math.abs(d) < 1 && was[0] !== was[1] ? was[0] : d < 0; now[left ? 0 : 1] = true; }
+    const count = (v: boolean[]) => Number(v[0]) + Number(v[1]);
+    if (this.needTwo && m?.state === 'fall' && count(now) > count(was)) this.sound.seat(count(now));
+    this.taken = now;
   }
 
   /** A slap right at the meteor knocks it away. True when the slap was meant for a meteor. */
@@ -145,8 +166,17 @@ export class Meteors {
     if (!m || !f) return;
     const what = f.push(p);
     if (!what) return;
-    this.lastTwo = p.two;
+    this.lastTwo = !f.half;
     if (what === 'won') { this.launch(m); return; }
+    if (what === 'weak') {
+      // A dull thump: it hardly moves.
+      this.sound.tooHeavy();
+      this.fx.hit(0.35, 30);
+      this.fx.ring(m.x, 0.12, m.z, 4, 0xff7a4a, 0.4);
+      this.domes.forEach((d) => { if (d.power > 0.2) d.strike(this.tmp.copy(m.pos).setY(METEOR.giant.block)); });
+      this.hooks.fight('weak');
+      return;
+    }
     const perfect = what === 'perfect', k = Math.min(1, 0.45 + f.level * 0.2 + (perfect ? 0.25 : 0)), y = METEOR.giant.block;
     if (perfect) this.perfects++;
     this.sound.shove(f.level, perfect);
@@ -179,7 +209,7 @@ export class Meteors {
       const left = spec.warn - m.t;
 
       if (m.state === 'fall') {
-        m.mark.update(dt, Math.min(1, m.t / spec.warn), m.covered, Math.min(1, m.t * 4));
+        m.mark.update(dt, Math.min(1, m.t / spec.warn), m.covered && !(m.kind === 'giant' && this.needTwo && palms.length < 2), Math.min(1, m.t * 4));
         if (left < spec.fly) {
           if (!m.whistled) { m.whistled = true; this.sound.meteorFall(spec.fly, m.kind === 'giant'); }
           const k = 1 - Math.max(0, left) / spec.fly;
@@ -212,6 +242,9 @@ export class Meteors {
 
     // Domes appear only while something is falling: an open hand is the normal resting hand.
     const giant = this.giant, held = giant ? this.covering(giant, palms) : [];
+    this.seat(giant, held);
+    const alone = this.needTwo && !!giant && (giant.fight ? giant.fight.half : held.length < 2);
+    this.spots.update(real, this.needTwo && !!giant && (giant.state === 'fall' || alone), giant?.x ?? 0, giant?.z ?? 0, this.taken, this.taken[0] !== this.taken[1], camera);
     this.domes.forEach((d, i) => {
       const p = palms[i], under = p && giant && held.includes(p) ? giant : null;
       if (under) {
@@ -220,9 +253,9 @@ export class Meteors {
         this.at[i].lerp(this.tmp.set(under.x + dx * k, 0, under.z + dz * k), Math.min(1, real * 14));
       } else if (p) this.at[i].set(p.x, 0, p.z);
       const near = under ?? (p ? this.threat(p.x, p.z) : null);
-      d.set(p && danger ? (near || this.linger ? 1 : 0.42) : 0, !!near || this.linger > 0, near?.kind === 'giant' ? 3.5 : 2.6);
+      d.set(p && danger ? (near || this.linger ? 1 : 0.42) : 0, !!near || this.linger > 0, near?.kind === 'giant' ? (alone ? 2.5 : 3.5) : 2.6);
       const f = near?.state === 'held' ? near.fight : null;
-      d.fight(f?.danger ?? 0, f ? f.level : 0, f ? this.charge : 0);
+      d.fight(near?.kind === 'giant' && alone ? 1 : f?.danger ?? 0, f ? f.level : 0, f ? this.charge : 0);
       d.update(real, this.at[i].x, this.at[i].z);
     });
     const both = held.length > 1;
@@ -255,7 +288,9 @@ export class Meteors {
     this.domes.forEach((d) => { if (d.power > 0.2) d.strike(m.pos); });
     if (m.kind === 'giant') {
       m.state = 'held';
-      m.fight = new GiantFight();
+      m.fight = new GiantFight(this.needTwo ? 2 : 1);
+      m.fight.half = this.needTwo && !(this.taken[0] && this.taken[1]);
+      this.lean = this.alarm = 0;
       this.perfects = 0;
       this.hooks.fight('catch');
       this.sound.shieldHit(1);
@@ -288,6 +323,16 @@ export class Meteors {
         this.fx.hit(0.7, 35);
         this.fx.ring(m.x, 0.1, m.z, 6, 0xffa050, 0.4);
         this.fx.dust(m.x, m.z, 0.2, 16, 2.4);
+      } else if (n === 'join') {
+        // The second hand closes the shield.
+        this.sound.join();
+        this.flash = Math.max(this.flash, 0.3);
+        this.linger = 0.5;
+        this.fx.hit(0.6, 70);
+        for (const r of [6, 10]) this.fx.ring(m.x, 0.15, m.z, r, 0xffd061, r / 14);
+        this.fx.burst(m.x, y - 0.6, m.z, 40, [0xffd061, 0xffffff], { speed: 11, up: 5, size: 0.16, life: 0.6, g: 12, glow: true });
+        this.domes.forEach((d) => d.strike(this.tmp.copy(m.pos).setY(y)));
+        this.hooks.fight('join');
       } else if (n === 'final') { this.sound.struggle(-1); this.sound.finale(); this.hooks.fight('final'); }
       else if (n === 'won') { this.launch(m); return; }
       else if (n === 'lost') { this.sound.struggle(-1); this.crash(m); return; }
@@ -295,10 +340,17 @@ export class Meteors {
     const last = f.stage === 'final', press = 1 - Math.min(1, f.h / 1.2);
     // It trembles harder the closer the shield is to breaking. In the finale it just hangs there.
     const shiver = last ? 0.02 : (0.05 + f.danger * 0.14) * (0.3 + press * 0.7), j = () => (Math.random() - 0.5) * shiver;
-    m.pos.set(m.x + j(), y + 0.75 + f.h - f.danger * 0.9 * press + (last ? Math.sin(f.t * 2.2) * 0.12 : 0) + j(), m.z + j());
+    // One hand holds one side, the other side sinks and burns through.
+    const open = f.half && !last ? (this.taken[0] ? 1 : -1) : 0;
+    this.lean += (open - this.lean) * Math.min(1, real * 5);
+    if (open) {
+      if ((this.alarm -= real) <= 0) { this.alarm = 0.75; this.sound.alarm(); }
+      for (let i = 0; i < 2; i++) this.fx.burst(m.x + open * (1.8 + Math.random() * 1.8), 3 - Math.random(), m.z + (Math.random() - 0.3) * 2.4, 1, FIRE, { speed: 1.5, up: -7, size: 0.2, life: 0.45, g: 9, glow: true });
+    }
+    m.pos.set(m.x + this.lean * 1.1 + j(), y + 0.75 - Math.abs(this.lean) * 0.75 + f.h - f.danger * 0.9 * press + (last ? Math.sin(f.t * 2.2) * 0.12 : 0) + j(), m.z + j());
     this.fx.shake = Math.max(this.fx.shake, last ? 0.08 : (0.2 + f.danger * 0.28) * press);
     if (!last) this.sound.struggle(Math.min(1, f.power / FIGHT.need));
-    m.mark.update(real, f.danger, palms.length > 0 && f.danger < 0.7, last ? 0.25 : 1);
+    m.mark.update(real, f.danger, palms.length > 0 && !f.half && f.danger < 0.7, last ? 0.25 : 1);
     if (press > 0.6 && !last && Math.random() < 0.7) for (let i = 0; i < 1; i++) {
       const a = Math.random() * 6.28, r = 1.4 + Math.random() * 1.6;
       this.fx.burst(m.x + Math.cos(a) * r, y - 0.6, m.z + Math.sin(a) * r, 1, f.level > 0 ? [0xfff4c9, 0xffd061] : FIRE, { speed: 5, up: 1.5, size: 0.13, life: 0.55, g: 12, glow: true });

@@ -30,7 +30,7 @@ export type GameNews =
   | { type: 'meteor'; giant: boolean }
   | { type: 'block'; giant: boolean; perfect: boolean }
   | { type: 'crash'; giant: boolean }
-  | { type: 'fight'; what: 'catch' | 'push' | 'perfect' | 'final' }
+  | { type: 'fight'; what: 'catch' | 'push' | 'perfect' | 'weak' | 'join' | 'final' }
   | { type: 'sweep'; count: number }
   | { type: 'wave'; index: number }
   | { type: 'rest' }
@@ -110,6 +110,7 @@ export class Game {
   /** 0..1, how far the camera has moved towards the giant. */
   private close = 0;
   private kick = 0;
+  private sorry = 0;
   private closeAt = new THREE.Vector3();
   private look = new THREE.Vector3();
   private ground = new THREE.Vector3();
@@ -124,7 +125,7 @@ export class Game {
     this.hand = new HandView(this.world.scene);
     this.otherHand = new HandView(this.world.scene, true);
     this.meteors = new Meteors(this.world.scene, this.fx, this.sound, {
-      hit: (m, r) => this.meteorHit(m, r),
+      hit: (m, r) => { if (m.kind === 'giant') this.sorry = this.time + 2; this.meteorHit(m, r); },
       blocked: (m, perfect) => {
         this.tally.blocked++;
         this.tally.score += perfect ? 60 : 30;
@@ -134,6 +135,7 @@ export class Game {
       fight: (what) => {
         const m = this.meteors.giant;
         if (what === 'perfect') { this.tally.score += 40; if (m) this.onPopup?.('PERFECT PUSH!', new THREE.Vector3(m.x, 5.5, m.z), 'big'); }
+        if (what === 'weak' && m) this.onPopup?.('TOO HEAVY!', new THREE.Vector3(m.x, 5.5, m.z), 'bad');
         this.onNews?.({ type: 'fight', what });
       },
       flung: (m, two) => {
@@ -719,7 +721,8 @@ export class Game {
     this.comboUntil = this.time + 1.4;
     this.tally.bestCombo = Math.max(this.tally.bestCombo, this.combo);
     this.tally.score += (POINTS[c.kind] + extra) * this.combo;
-    if (this.combo === 1) this.popup(text, c, 'good');
+    // No praise for what a lost giant swept away.
+    if (this.combo === 1 || this.time < this.sorry) this.popup(text, c, 'good');
     else {
       this.sound.combo(this.combo);
       this.popup(['DOUBLE!', 'TRIPLE!', 'QUADRUPLE!', 'GODLIKE!'][Math.min(3, this.combo - 2)], c, 'big', 1.1);
